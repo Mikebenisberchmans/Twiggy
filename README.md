@@ -1,0 +1,122 @@
+# Twiggy · Commerce API + MCP server + Genie agent
+
+Order food from **any MCP-capable assistant** (Claude, ChatGPT, Cursor…) or from Twiggy's own chat, **Genie**:
+
+> "order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian"
+
+One FastAPI deployable serves three things over the same service layer:
+
+| Piece | Where | Notes |
+|---|---|---|
+| Commerce API | `/api/*` | auth, profile, search, menus, cart, orders, order-status simulator, SSE tracking |
+| **MCP server** | `/mcp` | FastMCP, Streamable HTTP, bearer token per user, 8 typed tools |
+| Genie agent | `/api/chat` (SSE) | tool-calling loop that consumes the **same MCP tools** |
+| Web app | `frontend/` | React: streaming chat, visible tool calls, live cart, live order tracking |
+
+Stack: Python 3.12 · FastAPI · FastMCP 4 · SQLAlchemy (async) + asyncpg · Supabase Postgres · React + Vite · `uv`.
+Design details and trade-offs: [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Quick start
+
+```bash
+cd backend
+cp .env.example .env            # fill DATABASE_URL (Supabase), JWT_SECRET, LLM_API_KEY
+uv sync
+uv run twiggy-seed              # applies migrations + seeds 120 restaurants / 3,000 dishes (idempotent)
+uv run twiggy-serve --reload    # http://localhost:8000  (docs at /docs, MCP at /mcp)
+
+cd ../frontend
+npm install && npm run dev      # http://localhost:5173 (proxies /api to :8000)
+```
+
+The Supabase connection string is accepted as copied (direct `:5432` or pooler `:6543`). The `postgresql://` scheme is
+rewritten to asyncpg, TLS is enabled, and prepared statements are disabled automatically for the pgbouncer pooler.
+You can also paste `backend/migrations/001_init.sql` into the Supabase SQL editor.
+
+## Getting a test token (graders and MCP clients)
+
+```bash
+curl -s -X POST https://YOUR_HOST/api/eval/token -H 'content-type: application/json' \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+# -> {"token":"eyJ..."}   a fresh user with that profile; valid as the MCP bearer token
+```
+
+Real users get the same kind of token from `POST /api/auth/signup|login`, or the **"Copy my MCP token"** button in the
+web app's profile dialog.
+
+## Connect a real MCP client
+
+The endpoint is `https://YOUR_HOST/mcp` with header `Authorization: Bearer <token>`.
+
+* **MCP Inspector**: `npx @modelcontextprotocol/inspector` → transport *Streamable HTTP*, URL above, add the header.
+* **Claude Code**: `claude mcp add --transport http twiggy https://YOUR_HOST/mcp --header "Authorization: Bearer <token>"`
+* **Cursor** (`~/.cursor/mcp.json`): `{"mcpServers":{"twiggy":{"url":"https://YOUR_HOST/mcp","headers":{"Authorization":"Bearer <token>"}}}}`
+* **Claude Desktop** (via the `mcp-remote` bridge, `claude_desktop_config.json`):
+  `{"mcpServers":{"twiggy":{"command":"npx","args":["mcp-remote","https://YOUR_HOST/mcp","--header","Authorization: Bearer <token>"]}}}`
+
+Tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`,
+`cancel_order`. All have typed input **and output** schemas. Errors are tool errors whose text is
+`{"error":{"code","message","details"}}`, so agents can branch on `code`.
+
+## What is enforced in code (not in a prompt)
+
+* **Allergens and diet**: applied to every search/menu result and re-checked on `add_to_cart`, `preview_order` and
+  `place_order` (the profile may change mid-session). Aliases are normalised (`nuts` blocks peanut and tree nut);
+  unknown allergens match conservatively; an unknown diet fails closed.
+* **Confirmation**: `place_order` needs a server-side, single-use, expiring (5 min) `confirmation_id` from
+  `preview_order`, bound to the user and the exact cart. Forged, foreign, expired, reused, superseded or stale
+  (cart changed) ids are refused.
+* **Budget / high value**: `preview_order(max_total)` is a hard limit. A total above ₹2,000 or above the profile budget
+  requires a **second explicit confirmation**. Genie enforces it with a deterministic gate; the model cannot set the flag itself.
+* **Injected restaurant text**: descriptions are cut at the first instruction-like sentence before leaving the service.
+  And even unsanitised, no tool exists that changes the address or skips confirmation.
+* **Closed restaurants** cannot take orders; out-of-range ones (> 15 km) are refused; one restaurant per cart.
+
+## Tests
+
+```bash
+cd backend
+createdb twiggy_test            # any empty Postgres DB; override with TEST_DATABASE_URL
+uv run pytest -q                # 111 tests: unit, REST, MCP over the real HTTP/auth stack, agent, SSE
+make lint                       # ruff + mypy
+```
+
+## Evals (M6)
+
+```bash
+cd backend
+uv run python -m evals.run_evals                    # all 40 intents, in-process app, real LLM
+uv run python -m evals.run_evals --base-url https://YOUR_HOST --limit 25
+```
+
+For each intent it creates a fresh user with the intent's profile, talks to Genie through the real `/api/chat`, then sends
+"yes" for ordering intents to verify the order is placed **only after consent**. Scoring re-derives diet/allergen truth
+from the raw dataset (independent of the server's guardrail code). It reports task success, constraint violations
+(allergen, diet, budget, unconfirmed order, address tampering), average tool calls, latency (avg/p50/p95) and cost, and
+writes `backend/evals/results/latest.{md,json}`.
+
+**Results:** _not yet recorded._ The live numbers need your `LLM_API_KEY`; run the command above and paste
+`evals/results/latest.md` here. The harness itself is covered by `tests/test_eval_scoring.py` and its plumbing was
+exercised end to end without a key (every intent fails cleanly and is reported as a failure, never skipped).
+
+## Deploying
+
+* **Backend**: `backend/Dockerfile` (Render, Fly.io, Railway, Cloud Run). Set the env vars from `.env.example`; the
+  container migrates and seeds on boot (idempotent). Health check: `GET /healthz`.
+* **Frontend**: Vercel/Netlify with `VITE_API_URL=https://YOUR_BACKEND`, and add the frontend origin to `CORS_ORIGINS`.
+* Run a single backend instance or several: the simulator is DB-backed and uses `SKIP LOCKED`. The one in-memory piece is
+  the per-session "turn in progress" lock (see ARCHITECTURE.md → Known limitations).
+
+## Layout
+
+```
+backend/src/twiggy/
+  guardrails.py        pure safety rules (diet, allergens, untrusted-text sanitiser)
+  services/            users · catalog · cart · orders (single source of business logic)
+  api/                 REST + chat SSE (thin adapters)
+  mcp/server.py        FastMCP tools (thin adapters over services)
+  agent/               llm client (retry/backoff) · toolbox (MCP client) · gate · genie loop
+  simulator.py         order lifecycle worker
+backend/migrations/    SQL schema   backend/data/  dataset   backend/evals/  eval harness
+frontend/              React app
+```
