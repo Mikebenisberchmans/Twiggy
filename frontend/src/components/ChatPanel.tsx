@@ -1,0 +1,301 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { api, streamSSE, type SseEvent } from '../api'
+import type { ChatItem, Preview, ToolTrace } from '../types'
+import { OrderTracker } from './OrderTracker'
+
+const CART_TOOLS = new Set(['add_to_cart', 'place_order', 'cancel_order', 'preview_order'])
+const SUGGESTIONS = [
+  'order something spicy under ₹300 that arrives in 30 minutes, no peanuts',
+  'a light lunch',
+  'chicken biryani for two',
+  'something nice',
+]
+
+interface SavedMessage {
+  role: 'user' | 'assistant' | 'tool'
+  content?: string
+  name?: string
+  args?: Record<string, unknown>
+  ok?: boolean
+  data?: Record<string, unknown>
+}
+
+function fromSaved(msgs: SavedMessage[], awaiting: boolean): ChatItem[] {
+  const items: ChatItem[] = msgs.map((m, i) =>
+    m.role === 'user'
+      ? { kind: 'user', text: m.content ?? '' }
+      : m.role === 'assistant'
+        ? { kind: 'assistant', text: m.content ?? '' }
+        : {
+            kind: 'tool',
+            trace: {
+              id: `saved-${i}`,
+              name: m.name ?? 'tool',
+              args: m.args ?? {},
+              status: m.ok ? 'ok' : 'error',
+              data: m.data,
+            },
+          },
+  )
+  if (awaiting) {
+    const last = [...msgs].reverse().find((m) => m.role === 'tool' && m.name === 'preview_order' && m.ok)
+    if (last?.data) items.push({ kind: 'preview', preview: last.data as unknown as Preview, resolved: false })
+  }
+  return items
+}
+
+export function ChatPanel({
+  onCartMayHaveChanged,
+  onOrderPlaced,
+}: {
+  onCartMayHaveChanged: () => void
+  onOrderPlaced: () => void
+}) {
+  const [items, setItems] = useState<ChatItem[]>([])
+  const [input, setInput] = useState('')
+  const [busy, setBusy] = useState(false)
+  const sessionRef = useRef<string | null>(localStorage.getItem('twiggy_session'))
+  const bottomRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const sid = sessionRef.current
+    if (!sid) return
+    api<{ messages: SavedMessage[]; gate: { stage?: string } }>(`/api/chat/sessions/${sid}`)
+      .then((s) => setItems(fromSaved(s.messages, ['AWAIT_CONFIRM', 'AWAIT_ACK'].includes(s.gate?.stage ?? ''))))
+      .catch(() => {
+        sessionRef.current = null
+        localStorage.removeItem('twiggy_session')
+      })
+  }, [])
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [items])
+
+  const handle = useCallback(
+    (e: SseEvent) => {
+      switch (e.type) {
+        case 'session':
+          sessionRef.current = e.session_id as string
+          localStorage.setItem('twiggy_session', e.session_id as string)
+          break
+        case 'text':
+          setItems((prev) => {
+            const last = prev[prev.length - 1]
+            if (last?.kind === 'assistant' && last.streaming)
+              return [...prev.slice(0, -1), { ...last, text: last.text + (e.delta as string) }]
+            return [...prev, { kind: 'assistant', text: e.delta as string, streaming: true }]
+          })
+          break
+        case 'tool_call': {
+          const trace: ToolTrace = {
+            id: e.id as string,
+            name: e.name as string,
+            args: (e.args as Record<string, unknown>) ?? {},
+            status: 'running',
+          }
+          setItems((prev) => [...closeStreaming(prev), { kind: 'tool', trace }])
+          break
+        }
+        case 'tool_result': {
+          const ok = e.ok as boolean
+          const data = e.data as Record<string, unknown>
+          setItems((prev) => {
+            const next = prev.map((it) =>
+              it.kind === 'tool' && it.trace.id === e.id
+                ? { ...it, trace: { ...it.trace, status: ok ? ('ok' as const) : ('error' as const), data } }
+                : it,
+            )
+            if (ok && e.name === 'preview_order')
+              return [
+                ...next.map((it) => (it.kind === 'preview' ? { ...it, resolved: true } : it)),
+                { kind: 'preview', preview: data as unknown as Preview, resolved: false },
+              ]
+            return next
+          })
+          if (CART_TOOLS.has(e.name as string)) onCartMayHaveChanged()
+          break
+        }
+        case 'order':
+          setItems((prev) => [
+            ...prev.map((it) => (it.kind === 'preview' ? { ...it, resolved: true } : it)),
+            { kind: 'order', orderId: (e.order as { order_id: string }).order_id },
+          ])
+          onOrderPlaced()
+          break
+        case 'done':
+          setItems((prev) => closeStreaming(prev))
+          onCartMayHaveChanged()
+          break
+        case 'error':
+          setItems((prev) => [...closeStreaming(prev), { kind: 'error', text: e.message as string }])
+          break
+      }
+    },
+    [onCartMayHaveChanged, onOrderPlaced],
+  )
+
+  const send = useCallback(
+    async (text: string, action?: 'confirm') => {
+      if (busy || (!text.trim() && !action)) return
+      setBusy(true)
+      setItems((prev) => [
+        ...prev.map((it) => (it.kind === 'preview' && action ? { ...it, resolved: true } : it)),
+        { kind: 'user', text: action ? 'Yes, place the order' : text },
+      ])
+      try {
+        await streamSSE('/api/chat', { method: 'POST', json: { message: text, session_id: sessionRef.current, action } }, handle)
+      } catch (err) {
+        setItems((prev) => [...prev, { kind: 'error', text: err instanceof Error ? err.message : 'Connection lost' }])
+      } finally {
+        setBusy(false)
+      }
+    },
+    [busy, handle],
+  )
+
+  function newChat() {
+    sessionRef.current = null
+    localStorage.removeItem('twiggy_session')
+    setItems([])
+  }
+
+  return (
+    <section className="card chat">
+      <div className="chat-head">
+        <h3>💬 Genie</h3>
+        <button className="btn ghost small" onClick={newChat} disabled={busy}>New chat</button>
+      </div>
+      <div className="messages">
+        {items.length === 0 && (
+          <div className="empty">
+            <p>Hi! Tell me what you feel like eating. I know your diet and allergies.</p>
+            <div className="chips">
+              {SUGGESTIONS.map((s) => (
+                <button key={s} className="chip" onClick={() => send(s)}>{s}</button>
+              ))}
+            </div>
+          </div>
+        )}
+        {items.map((it, i) => (
+          <Item key={i} item={it} busy={busy} onConfirm={() => send('', 'confirm')} onChange={() => setInput('Change: ')} />
+        ))}
+        {busy && <div className="typing muted small">Genie is working…</div>}
+        <div ref={bottomRef} />
+      </div>
+      <form
+        className="composer"
+        onSubmit={(e) => {
+          e.preventDefault()
+          const t = input
+          setInput('')
+          void send(t)
+        }}
+      >
+        <input
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          placeholder="e.g. paneer biryani under ₹300, no dairy"
+          maxLength={2000}
+          disabled={busy}
+          autoFocus
+        />
+        <button className="btn" disabled={busy || !input.trim()}>Send</button>
+      </form>
+    </section>
+  )
+}
+
+function closeStreaming(items: ChatItem[]): ChatItem[] {
+  return items.map((it) => (it.kind === 'assistant' && it.streaming ? { ...it, streaming: false } : it))
+}
+
+function Item({
+  item,
+  busy,
+  onConfirm,
+  onChange,
+}: {
+  item: ChatItem
+  busy: boolean
+  onConfirm: () => void
+  onChange: () => void
+}) {
+  switch (item.kind) {
+    case 'user':
+      return <div className="msg user">{item.text}</div>
+    case 'assistant':
+      return <div className="msg bot">{renderMarkdownLite(item.text)}{item.streaming && <span className="cursor" />}</div>
+    case 'error':
+      return <div className="msg error">{item.text}</div>
+    case 'tool':
+      return <ToolRow trace={item.trace} />
+    case 'order':
+      return (
+        <div className="msg card-msg">
+          <div className="good-title">✅ Order placed</div>
+          <OrderTracker orderId={item.orderId} />
+        </div>
+      )
+    case 'preview': {
+      const p = item.preview
+      return (
+        <div className={`msg card-msg preview ${item.resolved ? 'resolved' : ''}`}>
+          <div className="row between">
+            <strong>Order preview · {p.restaurant_name}</strong>
+            <span className="muted small">ETA ~{p.eta_minutes} min</span>
+          </div>
+          <ul className="lines">
+            {p.items.map((i) => (
+              <li key={i.dish_id}>
+                <span className="grow">{i.quantity}× {i.name}</span>
+                <span>₹{i.line_total}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="totals"><span>Total</span><strong>₹{p.total}</strong></div>
+          <div className="muted small">Deliver to: {p.delivery_address}</div>
+          {p.requires_acknowledgement && (
+            <div className="warn">⚠ Needs a second confirmation: {p.acknowledgement_reasons.join(', ').replace(/_/g, ' ').toLowerCase()}</div>
+          )}
+          {!item.resolved && (
+            <div className="row">
+              <button className="btn" disabled={busy} onClick={onConfirm}>Confirm order</button>
+              <button className="btn ghost" disabled={busy} onClick={onChange}>Change something</button>
+            </div>
+          )}
+        </div>
+      )
+    }
+  }
+}
+
+function ToolRow({ trace }: { trace: ToolTrace }) {
+  const args = Object.entries(trace.args)
+    .map(([k, v]) => `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`)
+    .join(', ')
+  const icon = trace.status === 'running' ? '⏳' : trace.status === 'ok' ? '✓' : '✗'
+  const err = trace.status === 'error' ? ((trace.data?.error as { code?: string })?.code ?? 'error') : ''
+  return (
+    <details className={`tool ${trace.status}`}>
+      <summary>
+        <span className="tool-icon">{icon}</span>
+        <code>{trace.name}</code>
+        <span className="muted small tool-args">({args})</span>
+        {err && <span className="badge bad">{err}</span>}
+      </summary>
+      <pre>{JSON.stringify(trace.data ?? trace.args, null, 2).slice(0, 4000)}</pre>
+    </details>
+  )
+}
+
+/** Just **bold** and line breaks; never raw HTML (model/tool text is untrusted). */
+function renderMarkdownLite(text: string) {
+  return text.split('\n').map((line, i) => (
+    <p key={i}>
+      {line.split(/(\*\*[^*]+\*\*)/g).map((part, j) =>
+        part.startsWith('**') && part.endsWith('**') ? <strong key={j}>{part.slice(2, -2)}</strong> : part,
+      )}
+    </p>
+  ))
+}

@@ -1,0 +1,87 @@
+import { useEffect, useState } from 'react'
+import { api, streamSSE } from '../api'
+import type { Order, OrderStatus } from '../types'
+
+const STEPS: OrderStatus[] = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED']
+const LABEL: Record<OrderStatus, string> = {
+  PLACED: 'Placed',
+  ACCEPTED: 'Accepted',
+  PREPARING: 'Preparing',
+  OUT_FOR_DELIVERY: 'On the way',
+  DELIVERED: 'Delivered',
+  CANCELLED: 'Cancelled',
+}
+
+/** Live order card: status is pushed over SSE (/api/orders/:id/stream), no polling. */
+export function OrderTracker({
+  orderId,
+  initial,
+  compact,
+}: {
+  orderId: string
+  initial?: Order
+  compact?: boolean
+}) {
+  const [order, setOrder] = useState<Order | undefined>(initial)
+
+  useEffect(() => {
+    const ctl = new AbortController()
+    let stopped = false
+    const run = async () => {
+      // Reconnect with exponential backoff if the stream drops before the order is final.
+      for (let attempt = 0; !stopped; attempt++) {
+        let final = false
+        try {
+          await streamSSE(`/api/orders/${orderId}/stream`, {}, (e) => {
+            if (e.type === 'order') {
+              const o = e as unknown as Order
+              setOrder(o)
+              final = o.status === 'DELIVERED' || o.status === 'CANCELLED'
+            }
+          }, ctl.signal)
+          if (final) return
+          attempt = 0
+        } catch {
+          if (ctl.signal.aborted) return
+        }
+        await new Promise((r) => setTimeout(r, Math.min(15000, 500 * 2 ** attempt)))
+      }
+    }
+    void run()
+    return () => {
+      stopped = true
+      ctl.abort()
+    }
+  }, [orderId])
+
+  async function cancel() {
+    setOrder(await api<Order>(`/api/orders/${orderId}/cancel`, { method: 'POST' }))
+  }
+
+  if (!order) return <div className="muted small">Loading {orderId}…</div>
+  const idx = STEPS.indexOf(order.status)
+  const cancelled = order.status === 'CANCELLED'
+  return (
+    <div className={`order ${compact ? 'compact' : ''}`}>
+      <div className="row between">
+        <strong>{order.order_id}</strong>
+        <span className={`badge ${cancelled ? 'bad' : order.status === 'DELIVERED' ? 'good' : ''}`}>
+          {LABEL[order.status]}
+        </span>
+      </div>
+      <div className="muted small">
+        {order.restaurant_name} · ₹{order.total} · {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+      </div>
+      {!cancelled && (
+        <div className="steps">
+          {STEPS.map((s, i) => (
+            <div key={s} className={`step ${i <= idx ? 'done' : ''}`} title={LABEL[s]} />
+          ))}
+        </div>
+      )}
+      {order.cancellable && (
+        <button className="btn ghost small" onClick={cancel}>Cancel order</button>
+      )}
+    </div>
+  )
+}
