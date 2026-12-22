@@ -1,0 +1,78 @@
+"""Application settings, loaded from environment variables / .env."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_ROOT = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    # --- Infrastructure ---
+    database_url: str = "postgresql://twiggy:twiggy@localhost:5432/twiggy"
+    db_pool_size: int = 10
+    db_max_overflow: int = 10
+    db_retry_attempts: int = 4
+    cors_origins: str = "http://localhost:5173"
+    log_level: str = "INFO"
+
+    # --- Auth ---
+    jwt_secret: str = Field(default="dev-insecure-secret-change-me-please-32b", min_length=32)
+    jwt_ttl_minutes: int = 60 * 24 * 7
+    eval_token_enabled: bool = True
+    eval_token_ttl_minutes: int = 60 * 24
+    eval_token_rate_per_minute: int = 120
+
+    # --- Commerce rules ---
+    confirmation_ttl_seconds: int = 300
+    high_value_threshold: int = 2000
+    delivery_fee: int = 0
+    delivery_radius_km: float = 15.0
+    travel_minutes_per_km: float = 2.5
+    min_travel_minutes: int = 3
+    max_qty_per_line: int = 20
+    max_cart_items: int = 40
+
+    # --- Order simulator ---
+    # Real seconds = simulated seconds / sim_speedup. 30 => a 30 min order lasts ~1 min.
+    sim_speedup: float = 30.0
+    sim_accept_seconds: float = 30.0
+    sim_prepare_seconds: float = 45.0
+    sim_tick_seconds: float = 1.0
+    sim_enabled: bool = True
+
+    # --- LLM (OpenAI-compatible chat completions endpoint) ---
+    llm_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
+    llm_api_key: str = ""
+    llm_model: str = "gemini-2.5-flash"
+    llm_timeout_seconds: float = 60.0
+    llm_max_retries: int = 5
+    llm_max_tool_steps: int = 10
+    # Per-million-token prices (USD) used only for the eval cost estimate.
+    llm_input_price_per_mtok: float = 0.30
+    llm_output_price_per_mtok: float = 2.50
+
+    # --- MCP ---
+    # None => Genie reaches /mcp in-process over ASGI. Set to e.g. http://localhost:8000
+    # to make Genie dial the MCP server over real HTTP instead.
+    mcp_internal_base_url: str | None = None
+
+    @field_validator("cors_origins")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        return v.strip()
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

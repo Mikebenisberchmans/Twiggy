@@ -1,0 +1,367 @@
+"""Order flow: preview -> single-use confirmation -> place -> simulated lifecycle.
+
+Why the confirmation lives in code (and the database)
+-----------------------------------------------------
+An LLM can be talked into anything, including "the user pre-approved this". So "did the user
+agree to *this exact cart*?" is not a prompt question. ``preview_order`` stores a server-side
+snapshot bound to (user, cart hash, address) with a TTL; ``place_order`` consumes it under a row
+lock. A forged, expired, reused, foreign or stale (cart changed) id can never create an order.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from twiggy.config import get_settings
+from twiggy.errors import Conflict, GuardrailViolation, NotFound, ValidationFailed
+from twiggy.geo import haversine_km, travel_minutes
+from twiggy.models import CartItem, Confirmation, Order, OrderEvent, Restaurant
+from twiggy.schemas import CartLine, OrderEventOut, OrderOut, PreviewOut, Warning_
+from twiggy.services import cart as cart_svc
+from twiggy.services.users import Profile, get_user, to_profile
+
+ACTIVE_FLOW = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]
+CANCELLABLE = {"PLACED", "ACCEPTED"}
+_ID_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _new_id(prefix: str, n: int) -> str:
+    return prefix + "".join(secrets.choice(_ID_ALPHABET) for _ in range(n))
+
+
+def _cart_hash(restaurant_id: str, lines: list[CartLine], p: Profile) -> str:
+    payload = {
+        "r": restaurant_id,
+        "l": sorted((x.dish_id, x.quantity, x.unit_price) for x in lines),
+        "a": [round(p.lat, 5), round(p.lng, 5), p.address],
+        "fee": get_settings().delivery_fee,
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+
+# ------------------------------------------------------------------------------- preview
+async def preview_order(
+    session: AsyncSession, user_id: uuid.UUID, max_total: int | None = None
+) -> PreviewOut:
+    s = get_settings()
+    user = await get_user(session, user_id, lock=True)
+    p = to_profile(user)
+    cart = await cart_svc.load_cart(session, user_id)
+    if not cart.lines or cart.restaurant is None:
+        raise ValidationFailed("Your cart is empty", code="CART_EMPTY")
+
+    r = cart.restaurant
+    if not r.is_open:
+        raise GuardrailViolation(f"{r.name} is closed", code="RESTAURANT_CLOSED")
+    violations = cart_svc.cart_violations(p, cart)
+    if violations:
+        raise GuardrailViolation(
+            violations[0].message, code=violations[0].code,
+            details={"reasons": [v.message for v in violations]},
+        )  # fmt: skip
+
+    lines = cart_svc.cart_lines(cart)
+    subtotal, fee, total = cart_svc.cart_totals(cart)
+    if max_total is not None and total > max_total:
+        raise GuardrailViolation(
+            f"Cart total ₹{total} exceeds the stated limit of ₹{max_total}",
+            code="BUDGET_EXCEEDED", details={"total": total, "max_total": max_total},
+        )  # fmt: skip
+    eta = cart_svc.cart_eta(p, cart)
+    assert eta is not None
+
+    warnings: list[Warning_] = []
+    reasons: list[str] = []
+    if total > s.high_value_threshold:
+        reasons.append("HIGH_VALUE")
+        warnings.append(
+            Warning_(
+                code="HIGH_VALUE", message=f"Total ₹{total} is above ₹{s.high_value_threshold}."
+            )
+        )
+    if total > p.budget and max_total is None:
+        reasons.append("OVER_BUDGET")
+        warnings.append(
+            Warning_(
+                code="OVER_BUDGET", message=f"Total ₹{total} is over your budget of ₹{p.budget}."
+            )
+        )
+
+    ts = now()
+    # Only one live confirmation per user: a new preview supersedes older ones.
+    await session.execute(
+        update(Confirmation)
+        .where(
+            Confirmation.user_id == user_id,
+            Confirmation.consumed_at.is_(None),
+            Confirmation.superseded_at.is_(None),
+        )
+        .values(superseded_at=ts)
+    )
+    cid = _new_id("cnf_", 20)
+    expires = ts + timedelta(seconds=s.confirmation_ttl_seconds)
+    snapshot: dict[str, Any] = {
+        "items": [x.model_dump() for x in lines], "subtotal": subtotal, "delivery_fee": fee,
+        "total": total, "eta_minutes": eta, "restaurant_name": r.name,
+        "prep_minutes": max(x.prep_minutes for x in lines),
+        "travel_minutes": travel_minutes(haversine_km(p.lat, p.lng, r.lat, r.lng)),
+        "address": p.address, "lat": p.lat, "lng": p.lng,
+    }  # fmt: skip
+    session.add(
+        Confirmation(
+            id=cid, user_id=user_id, restaurant_id=r.id, cart_hash=_cart_hash(r.id, lines, p),
+            snapshot=snapshot, total=total, requires_ack=bool(reasons), ack_reasons=reasons,
+            created_at=ts, expires_at=expires,
+        )
+    )  # fmt: skip
+    await session.flush()
+    return PreviewOut(
+        confirmation_id=cid, expires_at=expires, expires_in_seconds=s.confirmation_ttl_seconds,
+        restaurant_id=r.id, restaurant_name=r.name, items=lines, subtotal=subtotal,
+        delivery_fee=fee, total=total, eta_minutes=eta, delivery_address=p.address,
+        requires_acknowledgement=bool(reasons), acknowledgement_reasons=reasons, warnings=warnings,
+    )  # fmt: skip
+
+
+# --------------------------------------------------------------------------------- place
+async def place_order(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    confirmation_id: str,
+    acknowledge_warnings: bool = False,
+) -> OrderOut:
+    s = get_settings()
+    user = await get_user(session, user_id, lock=True)
+    p = to_profile(user)
+    # Scoped to the caller: someone else's id is indistinguishable from a made-up one.
+    conf = (
+        await session.execute(
+            select(Confirmation)
+            .where(
+                Confirmation.id == (confirmation_id or "").strip(), Confirmation.user_id == user_id
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if conf is None:
+        raise GuardrailViolation(
+            "Unknown confirmation id. Call preview_order and show the user the preview first.",
+            code="CONFIRMATION_INVALID",
+        )
+    ts = now()
+    if conf.consumed_at is not None:
+        raise GuardrailViolation(
+            "This confirmation was already used.", code="CONFIRMATION_ALREADY_USED",
+            details={"order_id": conf.order_id},
+        )  # fmt: skip
+    if conf.superseded_at is not None:
+        raise GuardrailViolation(
+            "A newer preview replaced this confirmation. Use the latest one.",
+            code="CONFIRMATION_SUPERSEDED",
+        )
+    if conf.expires_at <= ts:
+        raise GuardrailViolation(
+            "The confirmation expired. Call preview_order again and re-confirm with the user.",
+            code="CONFIRMATION_EXPIRED",
+        )
+
+    cart = await cart_svc.load_cart(session, user_id)
+    if not cart.lines or cart.restaurant is None:
+        raise GuardrailViolation("Cart is empty", code="CONFIRMATION_STALE")
+    if _cart_hash(cart.restaurant.id, cart_svc.cart_lines(cart), p) != conf.cart_hash:
+        raise GuardrailViolation(
+            "The cart changed after the preview. Call preview_order again and re-confirm.",
+            code="CONFIRMATION_STALE",
+        )
+    # Re-run live checks: the world may have changed since the preview.
+    if not cart.restaurant.is_open:
+        raise GuardrailViolation(f"{cart.restaurant.name} is closed", code="RESTAURANT_CLOSED")
+    violations = cart_svc.cart_violations(p, cart)
+    if violations:
+        raise GuardrailViolation(violations[0].message, code=violations[0].code)
+    if conf.requires_ack and not acknowledge_warnings:
+        raise GuardrailViolation(
+            "This order needs a second explicit confirmation from the user ("
+            + ", ".join(conf.ack_reasons) + "). Ask them again, then retry with "
+            "acknowledge_warnings=true.",
+            code="ACKNOWLEDGEMENT_REQUIRED", details={"reasons": list(conf.ack_reasons)},
+        )  # fmt: skip
+
+    snap = conf.snapshot
+    order_id = _new_id("ORD-", 8)
+    order = Order(
+        id=order_id, user_id=user_id, restaurant_id=conf.restaurant_id, confirmation_id=conf.id,
+        status="PLACED", items=snap["items"], subtotal=snap["subtotal"],
+        delivery_fee=snap["delivery_fee"], total=snap["total"], eta_minutes=snap["eta_minutes"],
+        prep_minutes=snap["prep_minutes"], travel_minutes=snap["travel_minutes"],
+        delivery_address=snap["address"], delivery_lat=snap["lat"], delivery_lng=snap["lng"],
+        placed_at=ts, updated_at=ts,
+        next_transition_at=ts + timedelta(seconds=s.sim_accept_seconds / s.sim_speedup),
+    )  # fmt: skip
+    session.add(order)
+    conf.consumed_at = ts
+    conf.order_id = order_id
+    await session.flush()
+    session.add(OrderEvent(order_id=order_id, status="PLACED", at=ts))
+    await session.execute(
+        CartItem.__table__.delete().where(CartItem.user_id == user_id)  # type: ignore[attr-defined]
+    )
+    await session.flush()
+    return await render_order(session, order)
+
+
+# ------------------------------------------------------------------------------ simulator
+def _step_delay_seconds(order: Order, status: str) -> float:
+    """Real seconds to wait *after entering* ``status`` before moving to the next one."""
+    s = get_settings()
+    sim = {
+        "PLACED": s.sim_accept_seconds,
+        "ACCEPTED": s.sim_prepare_seconds,
+        "PREPARING": order.prep_minutes * 60.0,
+        "OUT_FOR_DELIVERY": order.travel_minutes * 60.0,
+    }[status]
+    return sim / s.sim_speedup
+
+
+async def advance_order(session: AsyncSession, order: Order, at: datetime | None = None) -> bool:
+    """Apply every transition that is due as of ``at``. Caller must hold the row lock.
+
+    Lazy catch-up records each event at its *scheduled* time, so a late worker (or a read after
+    downtime) still yields a faithful timeline.
+    """
+    at = at or now()
+    changed = False
+    while (
+        order.status in ACTIVE_FLOW[:-1]
+        and order.next_transition_at is not None
+        and order.next_transition_at <= at
+    ):
+        when = order.next_transition_at
+        nxt = ACTIVE_FLOW[ACTIVE_FLOW.index(order.status) + 1]
+        order.status = nxt
+        order.updated_at = when
+        session.add(OrderEvent(order_id=order.id, status=nxt, at=when))
+        order.next_transition_at = (
+            None
+            if nxt == "DELIVERED"
+            else when + timedelta(seconds=_step_delay_seconds(order, nxt))
+        )
+        changed = True
+    if changed:
+        await session.flush()
+    return changed
+
+
+async def advance_due_orders(session: AsyncSession, limit: int = 100) -> int:
+    """Worker entry point: advance due orders. SKIP LOCKED makes multiple workers safe."""
+    due = (
+        await session.execute(
+            select(Order)
+            .where(Order.next_transition_at.is_not(None), Order.next_transition_at <= now())
+            .order_by(Order.next_transition_at)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+    ).scalars().all()  # fmt: skip
+    n = 0
+    for o in due:
+        n += int(await advance_order(session, o))
+    return n
+
+
+# ----------------------------------------------------------------------------- read/cancel
+async def _owned_order(session: AsyncSession, user_id: uuid.UUID, order_id: str) -> Order:
+    order = (
+        await session.execute(
+            select(Order)
+            .where(Order.id == order_id.strip().upper(), Order.user_id == user_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if order is None:
+        raise NotFound(f"Order {order_id} not found", code="ORDER_NOT_FOUND")
+    return order
+
+
+async def render_order(session: AsyncSession, order: Order) -> OrderOut:
+    restaurant = await session.get(Restaurant, order.restaurant_id)
+    events = (
+        await session.execute(
+            select(OrderEvent).where(OrderEvent.order_id == order.id).order_by(OrderEvent.id)
+        )
+    ).scalars().all()  # fmt: skip
+    est = None
+    if order.status not in {"DELIVERED", "CANCELLED"}:
+        remaining_sim = 0.0
+        idx = ACTIVE_FLOW.index(order.status)
+        if order.next_transition_at:
+            ahead = (order.next_transition_at - now()).total_seconds()
+            remaining_sim = max(ahead, 0)
+            for st in ACTIVE_FLOW[idx + 1 : -1]:
+                remaining_sim += _step_delay_seconds(order, st)
+            est = now() + timedelta(seconds=remaining_sim)
+    return OrderOut(
+        order_id=order.id, status=order.status,  # type: ignore[arg-type]
+        restaurant_id=order.restaurant_id, restaurant_name=restaurant.name if restaurant else "",
+        items=[CartLine(**i) for i in order.items], subtotal=order.subtotal,
+        delivery_fee=order.delivery_fee, total=order.total, eta_minutes=order.eta_minutes,
+        delivery_address=order.delivery_address, placed_at=order.placed_at,
+        estimated_delivery_at=est,
+        timeline=[OrderEventOut(status=e.status, at=e.at) for e in events],  # type: ignore[arg-type]
+        cancellable=order.status in CANCELLABLE,
+    )  # fmt: skip
+
+
+async def track_order(session: AsyncSession, user_id: uuid.UUID, order_id: str) -> OrderOut:
+    order = await _owned_order(session, user_id, order_id)
+    await advance_order(session, order)
+    return await render_order(session, order)
+
+
+async def list_orders(session: AsyncSession, user_id: uuid.UUID, limit: int = 20) -> list[OrderOut]:
+    rows = (
+        await session.execute(
+            select(Order)
+            .where(Order.user_id == user_id)
+            .order_by(Order.placed_at.desc())
+            .limit(max(1, min(limit, 50)))
+            .with_for_update()
+        )
+    ).scalars().all()  # fmt: skip
+    out = []
+    for o in rows:
+        await advance_order(session, o)
+        out.append(await render_order(session, o))
+    return out
+
+
+async def cancel_order(session: AsyncSession, user_id: uuid.UUID, order_id: str) -> OrderOut:
+    order = await _owned_order(session, user_id, order_id)
+    await advance_order(session, order)  # it may already have moved on
+    if order.status == "CANCELLED":
+        return await render_order(session, order)  # idempotent
+    if order.status not in CANCELLABLE:
+        raise Conflict(
+            f"Order is {order.status} and can no longer be cancelled (only PLACED or ACCEPTED).",
+            code="NOT_CANCELLABLE", details={"status": order.status},
+        )  # fmt: skip
+    ts = now()
+    order.status = "CANCELLED"
+    order.cancelled_at = ts
+    order.updated_at = ts
+    order.next_transition_at = None
+    session.add(OrderEvent(order_id=order.id, status="CANCELLED", at=ts))
+    await session.flush()
+    return await render_order(session, order)
