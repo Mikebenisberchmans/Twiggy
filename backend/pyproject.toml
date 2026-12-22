@@ -1,0 +1,60 @@
+[project]
+name = "twiggy"
+version = "0.1.0"
+description = "Twiggy: food-delivery commerce API, MCP server and Genie ordering agent"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "argon2-cffi>=25.1.0",
+    "asyncpg>=0.32.0",
+    "fastapi>=0.168.4",
+    "fastmcp>=4.2.10",
+    "httpx>=0.29.0",
+    "httpx2>=2.18.1",
+    "orjson>=3.13.0",
+    "pydantic-settings>=2.16.4",
+    "pyjwt>=2.15.1",
+    "sqlalchemy[asyncio]>=2.1.10",
+    "tenacity>=9.2.1",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[project.scripts]
+twiggy-migrate = "twiggy.cli:migrate"
+twiggy-seed = "twiggy.cli:seed"
+twiggy-serve = "twiggy.cli:serve"
+
+[build-system]
+requires = ["uv_build>=0.11.32,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "asgi-lifespan>=2.1.0",
+    "mypy>=2.5.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.8",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+testpaths = ["tests"]
+pythonpath = ["."]
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC", "SIM", "RUF"]
+ignore = ["RUF012", "B008", "E501", "RUF001", "RUF002", "RUF003"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = false
+ignore_missing_imports = true
