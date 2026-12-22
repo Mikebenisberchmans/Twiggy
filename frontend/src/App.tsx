@@ -5,6 +5,7 @@ import { CartPanel } from './components/CartPanel'
 import { ChatPanel } from './components/ChatPanel'
 import { OrdersPanel } from './components/OrdersPanel'
 import { ProfileDialog } from './components/ProfileDialog'
+import { SuggestionsPanel } from './components/SuggestionsPanel'
 import type { Cart, Profile } from './types'
 
 export default function App() {
@@ -13,6 +14,14 @@ export default function App() {
   const [cart, setCart] = useState<Cart | null>(null)
   const [showProfile, setShowProfile] = useState(false)
   const [ordersVersion, setOrdersVersion] = useState(0)
+  const [chatSession, setChatSession] = useState(() => localStorage.getItem('twiggy_session'))
+  const [chatTurn, setChatTurn] = useState(0)
+  const [panelAdds, setPanelAdds] = useState(0)
+
+  const onTurnDone = useCallback((sessionId: string | null) => {
+    setChatSession(sessionId)
+    setChatTurn((n) => n + 1)
+  }, [])
 
   const refreshCart = useCallback(async () => {
     try {
@@ -69,6 +78,7 @@ export default function App() {
               localStorage.removeItem('twiggy_session')
               setProfile(null)
               setCart(null)
+              setChatSession(null)
             }}
           >
             Log out
@@ -76,7 +86,19 @@ export default function App() {
         </div>
       </header>
       <main className="layout">
+        <SuggestionsPanel
+          sessionId={chatSession}
+          turn={chatTurn}
+          refreshKey={`${JSON.stringify(profile)}:${ordersVersion}`}
+          cartDishIds={new Set(cart?.items.map((i) => i.dish_id))}
+          onAdded={() => {
+            setPanelAdds((n) => n + 1)
+            void refreshCart()
+          }}
+        />
         <ChatPanel
+          cartEdits={panelAdds}
+          onTurnDone={onTurnDone}
           onCartMayHaveChanged={refreshCart}
           onOrderPlaced={() => setOrdersVersion((v) => v + 1)}
         />

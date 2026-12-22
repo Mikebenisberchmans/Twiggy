@@ -47,6 +47,8 @@ preview_order and keep the whole cart within it. "For two" / "10 of them" means 
 something less spicy" -> search/get_menu in the SAME restaurant with a lower max_spice, then \
 add_to_cart(X, quantity=0, mode="set") and add the replacement. Always call view_cart or \
 preview_order afterwards so you describe the real cart.
+- The user can also change the cart from the app's Suggestions panel, so call view_cart before \\
+editing it.
 - ALWAYS finish an order request with preview_order, then show the user a compact preview \
 (restaurant, items x qty, total in ₹, ETA in minutes) and ask "Shall I place this order?". \
 NEVER call place_order until the user has replied yes to that preview. If place_order is \

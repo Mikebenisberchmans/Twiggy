@@ -30,6 +30,44 @@ services directly: it proves the tools are sufficient for a real agent and exerc
 | Search is dish-aware | "spicy under ₹300 in 30 min" is a dish-level question, so `search_restaurants` returns restaurants with their *matching safe dishes*, one call instead of N menu calls. |
 | Cart has no remove tool | The brief fixes eight tools. `add_to_cart(mode="set", quantity=0)` removes, which also expresses "make it two" and swaps. |
 
+## Preference memory and suggestions
+
+A left-hand panel in the web app with two tabs, served by `services/suggestions.py`. It is read-only and calls no LLM.
+
+```
+ For you      ◄── GET /api/suggestions/overall?day=    orders + catalog
+ This search  ◄── GET /api/suggestions/query?session_id=    chat_sessions.messages ─► replay search ─► catalog
+```
+
+**For you.** *Usuals* are dishes from the user's past orders on the same kind of day (weekday or weekend), most often
+ordered first. *Top rated for you* is ranked by dish rating, within the profile budget; cuisines the user orders on
+that kind of day break ties, and no restaurant or dish name takes more than two places. Cancelled orders are ignored.
+
+**Favourites.** A restaurant or a dish in **more than two** orders (`FAVOURITE_AFTER_ORDERS`) joins the user's
+preferences, shown in this tab and in the profile dialog (`GET /api/me/favourites`). They are computed from `orders` on
+each request, so cancelling an order also takes back its count. Portion sizes ("Large", "Combo") count as one dish.
+Two cross-recommendations follow, at most three of each, always safe, open, in range and within budget:
+
+* favourite restaurant → its best rated dish other than the favourite dishes;
+* favourite dish → the same dish at the best rated restaurant the user has not had it from.
+
+**This search.** Genie puts one dish in the cart; this tab shows the others. The server reads the newest turn in the
+chat that searched, replays those `search_restaurants` / `get_menu` arguments without the model's result limits, and
+removes what Genie picked. A turn such as "make it two" does not search, so the list stays.
+
+| Decision | Why |
+|---|---|
+| Replay the recorded search, not ask the model for alternatives | No extra tokens or latency, no invented dishes, and the same result after a page reload. The model sees at most a few dishes per restaurant; the replay sees them all. |
+| Preferences derived from `orders` on each request | No second copy of history to keep in step, and no migration. Covers the latest 200 orders. |
+| Same filtering function as search (`catalog.matching_dishes`) | Diet, allergen, open and delivery-radius rules cannot drift. The *current* profile is applied, so a new allergy takes effect at once. |
+| Prefer dish-name matches in **This search** | Search also matches restaurant names; without this, "biryani" lists the fish fry at "Biryani Cafe". |
+| REST only, no ninth MCP tool | The brief fixes eight tools. |
+| Weekend = Saturday/Sunday at `LOCAL_UTC_OFFSET_MINUTES` (default IST) | Order times are stored in UTC; 00:30 on Saturday in India is still Friday in UTC. |
+
+**Add** in the panel is an ordinary `POST /api/cart/items`, so every cart rule applies and replacing another
+restaurant's cart needs a click to agree. It changes the cart, so an earlier order preview becomes stale: the UI greys
+it out and `place_order` would refuse it (`CONFIRMATION_STALE`).
+
 ## Why the confirmation id lives in code
 
 "Did the user agree to *this exact order*?" is a fact about the world, not a thing a language model can be trusted to
@@ -96,10 +134,12 @@ sanitised on the way out, so the injection handling is visible in the data rathe
   `EVAL_TOKEN_ENABLED=false`, but a production system would gate it behind a secret.
 * **No geocoding.** A user's coordinates default to the city centre unless `lat/lng` are set on the profile.
 * Live eval numbers are not recorded in the repo until you run them with your API key (see README).
-* The browser UI was verified by type-check/build and by the API tests it depends on, not by clicking through it.
+* The browser UI has no automated tests; it is covered by type-check/build and the API tests it depends on.
+* **Suggestions** use a single UTC offset for all users (fine for India, wrong for a DST country), and Genie itself
+  does not yet read the preferences; they only drive the panel.
 
 ## Extending (bonus candidates)
 
-Preference memory and suggestions fit naturally as a read-only service over `orders` (+ a `suggest` tool or extra system
-context); group orders need a shared-cart table with invite tokens (the cart currently keys on user); voice can sit on the
+Preference memory and suggestions are built (see above). The two bonus features left to add are group orders and voice:
+group orders need a shared-cart table with invite tokens (the cart currently keys on user); voice can sit on the
 existing SSE chat using the browser Web Speech API.

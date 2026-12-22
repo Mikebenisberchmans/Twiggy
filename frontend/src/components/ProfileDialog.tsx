@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, ApiError, tokenStore } from '../api'
-import type { Diet, Profile } from '../types'
+import type { Diet, Favourites, Profile } from '../types'
 import { AllergenPicker, CITIES } from './AuthPage'
+import { FavouriteList } from './FavouriteList'
 
 export function ProfileDialog({
   profile,
@@ -18,6 +19,11 @@ export function ProfileDialog({
   const [address, setAddress] = useState(profile.address)
   const [budget, setBudget] = useState(profile.budget)
   const [error, setError] = useState('')
+  const [favourites, setFavourites] = useState<Favourites | null>(null)
+
+  useEffect(() => {
+    api<Favourites>('/api/me/favourites').then(setFavourites).catch(() => undefined)
+  }, [])
 
   async function save() {
     try {
@@ -61,6 +67,16 @@ export function ProfileDialog({
           Default budget (₹)
           <input type="number" min={50} value={budget} onChange={(e) => setBudget(+e.target.value)} />
         </label>
+        {favourites && (
+          <div>
+            <div className="muted small">Favourites, learned from your orders</div>
+            {favourites.restaurants.length + favourites.dishes.length > 0 ? (
+              <FavouriteList favourites={favourites} />
+            ) : (
+              <p className="small">None yet. Order a dish or from a restaurant more than twice.</p>
+            )}
+          </div>
+        )}
         <details>
           <summary className="muted small">Use Twiggy from Claude, ChatGPT, Cursor… (MCP)</summary>
           <p className="muted small">

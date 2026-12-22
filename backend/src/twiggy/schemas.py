@@ -180,6 +180,70 @@ class CartOut(BaseModel):
     warnings: list[Warning_] = Field(default_factory=list)
 
 
+# ------------------------------------------------------------------ suggestions
+DayType = Literal["weekday", "weekend"]
+
+
+class SuggestedDish(BaseModel):
+    dish_id: str
+    name: str
+    restaurant_id: str
+    restaurant_name: str
+    cuisine: str
+    veg_type: Literal["veg", "egg", "nonveg"]
+    spice_level: int
+    price: int
+    rating: float
+    eta_minutes: int
+    times_ordered: int = 0
+    reason: str = ""
+
+
+class FavouriteRestaurant(BaseModel):
+    restaurant_id: str
+    name: str
+    order_count: int
+
+
+class FavouriteDish(BaseModel):
+    name: str
+    order_count: int
+
+
+class Favourites(BaseModel):
+    restaurants: list[FavouriteRestaurant] = Field(default_factory=list)
+    dishes: list[FavouriteDish] = Field(default_factory=list)
+
+
+class DayPreference(BaseModel):
+    order_count: int
+    top_cuisines: list[str]
+    average_total: int | None
+
+
+class OverallSuggestions(BaseModel):
+    day_type: DayType
+    today: DayType
+    preferences: dict[DayType, DayPreference]
+    usuals: list[SuggestedDish] = Field(description="Past orders on this kind of day")
+    favourites: Favourites
+    from_favourites: list[SuggestedDish] = Field(description="Cross-recommendations")
+    top_rated: list[SuggestedDish]
+
+
+class SuggestionGroup(BaseModel):
+    label: str
+    total_matches: int = Field(description="Alternatives found, before the display cap")
+    dishes: list[SuggestedDish]
+
+
+class QuerySuggestions(BaseModel):
+    key: str | None = Field(default=None, description="Changes when there is a new search")
+    query_text: str | None = None
+    picked: list[str] = Field(default_factory=list, description="Dishes Genie chose")
+    groups: list[SuggestionGroup] = Field(default_factory=list)
+
+
 # ------------------------------------------------------------------ orders
 class PreviewOut(BaseModel):
     confirmation_id: str = Field(description="Required by place_order. Single use, expires.")

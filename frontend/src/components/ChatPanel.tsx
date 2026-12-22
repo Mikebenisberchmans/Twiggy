@@ -45,9 +45,14 @@ function fromSaved(msgs: SavedMessage[], awaiting: boolean): ChatItem[] {
 }
 
 export function ChatPanel({
+  cartEdits,
+  onTurnDone,
   onCartMayHaveChanged,
   onOrderPlaced,
 }: {
+  /** Counts cart changes made outside the chat; any open preview is then out of date. */
+  cartEdits: number
+  onTurnDone: (sessionId: string | null) => void
   onCartMayHaveChanged: () => void
   onOrderPlaced: () => void
 }) {
@@ -56,6 +61,12 @@ export function ChatPanel({
   const [busy, setBusy] = useState(false)
   const sessionRef = useRef<string | null>(localStorage.getItem('twiggy_session'))
   const bottomRef = useRef<HTMLDivElement>(null)
+  const [seenEdits, setSeenEdits] = useState(cartEdits)
+  if (seenEdits !== cartEdits) {
+    // Adjusted during render (not in an effect): the cart changed, so old previews are stale.
+    setSeenEdits(cartEdits)
+    setItems((prev) => prev.map((it) => (it.kind === 'preview' ? { ...it, resolved: true } : it)))
+  }
 
   useEffect(() => {
     const sid = sessionRef.current
@@ -126,13 +137,14 @@ export function ChatPanel({
         case 'done':
           setItems((prev) => closeStreaming(prev))
           onCartMayHaveChanged()
+          onTurnDone(sessionRef.current)
           break
         case 'error':
           setItems((prev) => [...closeStreaming(prev), { kind: 'error', text: e.message as string }])
           break
       }
     },
-    [onCartMayHaveChanged, onOrderPlaced],
+    [onCartMayHaveChanged, onOrderPlaced, onTurnDone],
   )
 
   const send = useCallback(
@@ -158,6 +170,7 @@ export function ChatPanel({
     sessionRef.current = null
     localStorage.removeItem('twiggy_session')
     setItems([])
+    onTurnDone(null)
   }
 
   return (

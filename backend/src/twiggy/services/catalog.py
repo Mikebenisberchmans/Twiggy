@@ -33,6 +33,13 @@ def _tokens(query: str | None) -> list[str]:
     return [_stem(t) for t in toks if t not in _STOP]
 
 
+def name_matches(query: str | None, dish_name: str) -> bool:
+    """True when the dish name itself (not just its restaurant or cuisine) matches."""
+    toks = _tokens(query)
+    name = dish_name.lower()
+    return bool(toks) and all(t in name for t in toks)
+
+
 @dataclass(slots=True)
 class SearchFilters:
     query: str | None = None
@@ -84,10 +91,14 @@ def _allowed_veg_types(p: Profile, veg_only: bool) -> list[str]:
     return ["veg"] if veg_only else allowed
 
 
-async def search_restaurants(session: AsyncSession, p: Profile, f: SearchFilters) -> SearchResult:
-    limit = max(1, min(f.limit, 25))
-    per = max(1, min(f.dishes_per_restaurant, 10))
+async def matching_dishes(
+    session: AsyncSession, p: Profile, f: SearchFilters
+) -> tuple[dict[str, RestaurantInfo], dict[str, list[DishOut]]] | None:
+    """Every safe dish matching ``f``, grouped by restaurant id (unsorted, unpaged).
 
+    Search and suggestions both go through here, so they cannot disagree about what a user
+    may be shown. Returns None when no restaurant passes the restaurant-level filters.
+    """
     stmt = select(Restaurant).where(Restaurant.city == p.city)
     if not f.include_closed:
         stmt = stmt.where(Restaurant.is_open.is_(True))
@@ -99,7 +110,7 @@ async def search_restaurants(session: AsyncSession, p: Profile, f: SearchFilters
         stmt = stmt.where(Restaurant.price_band <= f.max_price_band)
     restaurants = list((await session.execute(stmt)).scalars())
     if not restaurants:
-        return _empty(p, "No restaurants match the restaurant-level filters in your city.")
+        return None
 
     by_id = {r.id: r for r in restaurants}
     dstmt = select(Dish).where(
@@ -136,6 +147,17 @@ async def search_restaurants(session: AsyncSession, p: Profile, f: SearchFilters
         if f.max_eta_minutes is not None and out.eta_minutes > f.max_eta_minutes:
             continue
         grouped.setdefault(d.restaurant_id, []).append(out)
+    return infos, grouped
+
+
+async def search_restaurants(session: AsyncSession, p: Profile, f: SearchFilters) -> SearchResult:
+    limit = max(1, min(f.limit, 25))
+    per = max(1, min(f.dishes_per_restaurant, 10))
+
+    matched = await matching_dishes(session, p, f)
+    if matched is None:
+        return _empty(p, "No restaurants match the restaurant-level filters in your city.")
+    infos, grouped = matched
 
     hits: list[RestaurantHit] = []
     for rid, ds in grouped.items():

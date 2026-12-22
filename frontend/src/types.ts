@@ -80,3 +80,42 @@ export type ChatItem =
   | { kind: 'preview'; preview: Preview; resolved: boolean }
   | { kind: 'order'; orderId: string }
   | { kind: 'error'; text: string }
+
+export type DayType = 'weekday' | 'weekend'
+
+export interface SuggestedDish {
+  dish_id: string
+  name: string
+  restaurant_id: string
+  restaurant_name: string
+  cuisine: string
+  veg_type: string
+  spice_level: number
+  price: number
+  rating: number
+  eta_minutes: number
+  times_ordered: number
+  reason: string
+}
+
+export interface Favourites {
+  restaurants: { restaurant_id: string; name: string; order_count: number }[]
+  dishes: { name: string; order_count: number }[]
+}
+
+export interface OverallSuggestions {
+  day_type: DayType
+  today: DayType
+  preferences: Record<DayType, { order_count: number; top_cuisines: string[]; average_total: number | null }>
+  usuals: SuggestedDish[]
+  favourites: Favourites
+  from_favourites: SuggestedDish[]
+  top_rated: SuggestedDish[]
+}
+
+export interface QuerySuggestions {
+  key: string | null
+  query_text: string | null
+  picked: string[]
+  groups: { label: string; total_matches: number; dishes: SuggestedDish[] }[]
+}

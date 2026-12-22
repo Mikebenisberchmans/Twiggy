@@ -11,7 +11,7 @@ One FastAPI deployable serves three things over the same service layer:
 | Commerce API | `/api/*` | auth, profile, search, menus, cart, orders, order-status simulator, SSE tracking |
 | **MCP server** | `/mcp` | FastMCP, Streamable HTTP, bearer token per user, 8 typed tools |
 | Genie agent | `/api/chat` (SSE) | tool-calling loop that consumes the **same MCP tools** |
-| Web app | `frontend/` | React: streaming chat, visible tool calls, live cart, live order tracking |
+| Web app | `frontend/` | React: streaming chat, visible tool calls, suggestions panel, live cart, live order tracking |
 
 Stack: Python 3.12 · FastAPI · FastMCP 4 · SQLAlchemy (async) + asyncpg · Supabase Postgres · React + Vite · `uv`.
 Design details and trade-offs: [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -77,7 +77,7 @@ Tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_or
 ```bash
 cd backend
 createdb twiggy_test            # any empty Postgres DB; override with TEST_DATABASE_URL
-uv run pytest -q                # 111 tests: unit, REST, MCP over the real HTTP/auth stack, agent, SSE
+uv run pytest -q                # 120 tests: unit, REST, MCP over the real HTTP/auth stack, agent, SSE
 make lint                       # ruff + mypy
 ```
 
@@ -112,7 +112,7 @@ exercised end to end without a key (every intent fails cleanly and is reported a
 ```
 backend/src/twiggy/
   guardrails.py        pure safety rules (diet, allergens, untrusted-text sanitiser)
-  services/            users · catalog · cart · orders (single source of business logic)
+  services/            users · catalog · cart · orders · suggestions (single source of business logic)
   api/                 REST + chat SSE (thin adapters)
   mcp/server.py        FastMCP tools (thin adapters over services)
   agent/               llm client (retry/backoff) · toolbox (MCP client) · gate · genie loop

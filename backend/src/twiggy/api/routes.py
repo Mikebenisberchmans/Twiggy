@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Request
@@ -16,19 +17,23 @@ from twiggy.errors import NotFound
 from twiggy.schemas import (
     AuthOut,
     CartOut,
+    DayType,
     EvalTokenIn,
+    Favourites,
     LoginIn,
     MenuOut,
     OrderOut,
+    OverallSuggestions,
     PreviewOut,
     ProfileOut,
     ProfileUpdate,
+    QuerySuggestions,
     SearchResult,
     SignupIn,
 )
 from twiggy.security import create_token
 from twiggy.services import cart as cart_svc
-from twiggy.services import catalog, orders
+from twiggy.services import catalog, orders, suggestions
 from twiggy.services import users as users_svc
 
 router = APIRouter(prefix="/api")
@@ -61,6 +66,12 @@ async def update_me(uid: UserId, body: ProfileUpdate) -> ProfileOut:
         return users_svc.profile_out(await users_svc.update_profile(s, uid, body))
 
     return await run_tx(op)
+
+
+@router.get("/me/favourites", response_model=Favourites, tags=["auth"])
+async def my_favourites(uid: UserId) -> Favourites:
+    """Learned from order history; see services/suggestions.py."""
+    return await run_tx(lambda s: suggestions.favourites(s, uid))
 
 
 _eval_limiter: SlidingWindowLimiter | None = None
@@ -129,6 +140,18 @@ async def menu(
         )  # fmt: skip
 
     return await run_tx(op)
+
+
+# ------------------------------------------------------------------------------ suggestions
+@router.get("/suggestions/overall", response_model=OverallSuggestions, tags=["suggestions"])
+async def overall_suggestions(uid: UserId, day: DayType | None = None) -> OverallSuggestions:
+    return await run_tx(lambda s: suggestions.overall(s, uid, day))
+
+
+@router.get("/suggestions/query", response_model=QuerySuggestions, tags=["suggestions"])
+async def query_suggestions(uid: UserId, session_id: uuid.UUID) -> QuerySuggestions:
+    """Other options for the latest search in one of the caller's chats."""
+    return await run_tx(lambda s: suggestions.for_chat(s, uid, session_id))
 
 
 # ------------------------------------------------------------------------------------ cart

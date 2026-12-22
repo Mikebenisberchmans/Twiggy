@@ -39,6 +39,13 @@ class Settings(BaseSettings):
     max_qty_per_line: int = 20
     max_cart_items: int = 40
 
+    # --- Suggestions ---
+    # Decides whether an order fell on a weekday or a weekend in the user's local time.
+    # 330 = IST. India has no daylight saving, so a fixed offset needs no timezone database.
+    local_utc_offset_minutes: int = Field(default=330, ge=-720, le=840)
+    # A restaurant or dish becomes a favourite once it is in MORE than this many orders.
+    favourite_after_orders: int = Field(default=2, ge=1)
+
     # --- Order simulator ---
     # Real seconds = simulated seconds / sim_speedup. 30 => a 30 min order lasts ~1 min.
     sim_speedup: float = 30.0
