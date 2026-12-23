@@ -14,6 +14,7 @@ from twiggy.agent import llm as llm_mod
 from twiggy.agent.gate import GateState
 from twiggy.agent.genie import Genie, trim_history
 from twiggy.agent.llm import LLMError, LLMResult, OpenAICompatLLM, ToolCall, Usage
+from twiggy.agent.scope import CLASSIFIER_PROMPT, OUT_OF_SCOPE_REPLY, without_blocked_turns
 from twiggy.agent.toolbox import McpToolbox
 from twiggy.config import get_settings
 
@@ -157,10 +158,12 @@ async def test_transport_error_retried_but_not_after_output_started(monkeypatch)
 class Scripted:
     """LLM stand-in: each step is a function(messages) -> LLMResult (or str for plain text)."""
 
-    def __init__(self, *steps):
-        self.steps, self.calls = list(steps), 0
+    def __init__(self, *steps, scope="IN"):
+        self.steps, self.calls, self.scope = list(steps), 0, scope
 
     async def complete(self, messages, tools, on_text=None):
+        if messages[0]["content"] == CLASSIFIER_PROMPT:  # not counted as an agent step
+            return LLMResult(content=self.scope, usage=Usage(10, 1, 1))
         self.calls += 1
         step = self.steps.pop(0)
         res = step(messages) if callable(step) else step
@@ -378,3 +381,13 @@ async def test_over_budget_asks_twice_then_checks_out_without_the_model(app, mak
     r = await run(app, u, silent, "👍", history, state)
     assert r.order_placed is not None and silent.calls == 0
     assert len((await u.get("/api/orders")).json()) == 1
+
+
+async def test_out_of_scope_gets_fixed_reply_and_never_reaches_the_agent(app, make_user):
+    u = await make_user()
+    llm = Scripted(scope="OUT")  # no agent steps: consulting the agent would fail
+    history, state = [], GateState()
+    r = await run(app, u, llm, "who is the prime minister of india", history, state)
+    assert r.reply == OUT_OF_SCOPE_REPLY and llm.calls == 0 and r.tool_calls == []
+    assert history[-1] == {"role": "assistant", "content": OUT_OF_SCOPE_REPLY}
+    assert without_blocked_turns(history) == []
