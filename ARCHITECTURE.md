@@ -68,6 +68,33 @@ removes what Genie picked. A turn such as "make it two" does not search, so the 
 restaurant's cart needs a click to agree. It changes the cart, so an earlier order preview becomes stale: the UI greys
 it out and `place_order` would refuse it (`CONFIRMATION_STALE`).
 
+## Scope guard
+
+Genie only handles dining and food ordering. Anything else gets one fixed reply, "I am Twiggy, your personal
+AI-powered dining and food-ordering agent." It lives in `agent/scope.py` and runs in the Genie loop before the agent.
+
+```
+ message ─► gate.py ─► plain yes/no or Confirm button? ──yes──────────────► agent loop
+                                  │ no                                         ▲
+                                  ▼                                            │
+                        scope classifier (LLM, no tools) ──IN, or call failed──┘
+                                  │ OUT
+                                  ▼
+                        fixed reply, agent never called
+```
+
+| Decision | Why |
+|---|---|
+| Separate tool-less call, not only a prompt rule | For `OUT` the server writes the reply, so the answering model cannot drift into answering. |
+| Classifier sees the message and the last reply (500 chars) | Follow-ups such as "the second one" need context. |
+| Plain yes/no and the Confirm button skip the check | They answer Genie's own question, and consent must not depend on a classifier. |
+| Mixed requests are `IN` | The `SCOPE` rule in the system prompt tells the agent to handle only the food part. |
+| Refused turns are hidden from the agent | They stay in the chat history, but a later message cannot get them answered. |
+| Fails open | If the check fails, the turn continues with the prompt rule as the only guard. |
+
+The classification itself is a model judgement, so it can be wrong. The guard applies to Genie (`/api/chat`) only;
+external MCP clients use their own model.
+
 ## Why the confirmation id lives in code
 
 "Did the user agree to *this exact order*?" is a fact about the world, not a thing a language model can be trusted to
@@ -142,6 +169,7 @@ sanitised on the way out, so the injection handling is visible in the data rathe
 
 ## Known limitations (honest list)
 
+* **Scope guard** adds one LLM call to most turns, and its accuracy on real messages has not been measured.
 * **Per-session turn lock is in-process.** With several instances, two simultaneous messages in one chat could
   interleave; cart/order correctness is unaffected (row locks), only chat history ordering. Fix: advisory lock or a
   `turn_in_progress` column.

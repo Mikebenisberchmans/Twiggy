@@ -58,6 +58,16 @@ Tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_or
 `cancel_order`. All have typed input **and output** schemas. Errors are tool errors whose text is
 `{"error":{"code","message","details"}}`, so agents can branch on `code`.
 
+## What Genie will answer
+
+Genie handles dining and food ordering: restaurants, dishes, cart, budget, delivery, orders, and diet or allergens for
+food you order. Greetings and follow-ups work too. General knowledge, coding, recipes, medical advice and similar get:
+
+> I am Twiggy, your personal AI-powered dining and food-ordering agent.
+
+A separate LLM call classifies the message, and the server sends the reply above itself. The prompt and reply text are in
+`backend/src/twiggy/agent/scope.py`. See [ARCHITECTURE.md](ARCHITECTURE.md#scope-guard) for the design and its limits.
+
 ## What is enforced in code (not in a prompt)
 
 * **Allergens and diet**: applied to every search/menu result and re-checked on `add_to_cart`, `preview_order` and
@@ -120,7 +130,7 @@ backend/src/twiggy/
   services/            users · catalog · cart · orders · suggestions (single source of business logic)
   api/                 REST + chat SSE (thin adapters)
   mcp/server.py        FastMCP tools (thin adapters over services)
-  agent/               llm client (retry/backoff) · toolbox (MCP client) · gate · genie loop
+  agent/               llm client (retry/backoff) · toolbox (MCP client) · gate · scope guard · genie loop
   simulator.py         order lifecycle worker
 backend/migrations/    SQL schema   backend/data/  dataset   backend/evals/  eval harness
 frontend/              React app
