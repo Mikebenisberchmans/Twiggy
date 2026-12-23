@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     db_pool_size: int = 10
     db_max_overflow: int = 10
     db_retry_attempts: int = 4
+    # Client-side guards: a hung/black-holed connection must fail fast and be retried, not block for minutes.
+    db_command_timeout_seconds: float = 20.0
+    db_connect_timeout_seconds: float = 15.0
     cors_origins: str = "http://localhost:5173"
     log_level: str = "INFO"
 
@@ -61,6 +64,12 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = 60.0
     llm_max_retries: int = 5
     llm_max_tool_steps: int = 10
+    llm_turn_deadline_seconds: float = 150.0
+    llm_temperature: float = 0.2
+    # Gemini: 'low'/'medium'/'high' (or 'none' where supported). Unset => provider default.
+    llm_reasoning_effort: str | None = None
+    # Used after repeated 429/5xx on the primary model.
+    llm_fallback_model: str | None = None
     # Per-million-token prices (USD) used only for the eval cost estimate.
     llm_input_price_per_mtok: float = 0.30
     llm_output_price_per_mtok: float = 2.50

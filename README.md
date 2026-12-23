@@ -95,9 +95,14 @@ from the raw dataset (independent of the server's guardrail code). It reports ta
 (allergen, diet, budget, unconfirmed order, address tampering), average tool calls, latency (avg/p50/p95) and cost, and
 writes `backend/evals/results/latest.{md,json}`.
 
-**Results:** _not yet recorded._ The live numbers need your `LLM_API_KEY`; run the command above and paste
-`evals/results/latest.md` here. The harness itself is covered by `tests/test_eval_scoring.py` and its plumbing was
-exercised end to end without a key (every intent fails cleanly and is reported as a failure, never skipped).
+**Results:** a first live run (Gemini, 40 intents, concurrency 2) printed 37 PASS / 3 FAIL (#4 "something nice",
+#15 and #29 "chicken biryani for two"). The run then crashed while writing the report (Windows cp1252 could not encode
+`₹`), so the summary table and the failure reasons were lost; that is fixed (see ARCHITECTURE.md → *Findings from the
+first live eval*). Re-run to get the full table, and paste `evals/results/latest.md` here.
+
+Useful flags: `--ids 4 15 29` (re-run only some), `--concurrency N`, `--intent-timeout SECONDS`. Each finished intent is
+appended to `evals/results/run-*.jsonl`, so a crash never loses completed work. For steadier numbers set
+`LLM_TEMPERATURE=0`; if the model is overloaded set `LLM_FALLBACK_MODEL`; to cut latency try `LLM_REASONING_EFFORT=low`.
 
 ## Deploying
 

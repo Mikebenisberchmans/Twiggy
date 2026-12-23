@@ -34,7 +34,7 @@ async def apply_migrations(engine: AsyncEngine, directory: Path = MIGRATIONS_DIR
                 continue
             raw = await conn.get_raw_connection()
             # simple-query protocol: multi-statement script runs atomically
-            await raw.driver_connection.execute(path.read_text())  # type: ignore[union-attr]
+            await raw.driver_connection.execute(path.read_text(encoding="utf-8"))  # type: ignore[union-attr]
             await conn.execute(
                 text("INSERT INTO schema_migrations (version) VALUES (:v)"), {"v": path.stem}
             )

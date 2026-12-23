@@ -109,6 +109,8 @@ async def chat(
                 await _save(session.id, uid, history, state)
                 await emit({
                     "type": "done", "session_id": str(session.id), "steps": result.steps,
+                    "timing": {"llm_seconds": round(result.llm_seconds, 2),
+                               "tool_seconds": round(result.tool_seconds, 2)},
                     "usage": {"prompt_tokens": result.usage.prompt_tokens,
                               "completion_tokens": result.usage.completion_tokens},
                     "gate": state.to_dict(),

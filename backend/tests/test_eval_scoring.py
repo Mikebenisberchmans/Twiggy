@@ -6,8 +6,8 @@ from pathlib import Path
 from evals.scoring import Observation, score
 
 DATA = Path(__file__).resolve().parents[1] / "data"
-DISHES = {d["id"]: d for d in json.loads((DATA / "dishes.json").read_text())}
-INTENTS = {i["id"]: i for i in json.loads((DATA / "intents.json").read_text())}
+DISHES = {d["id"]: d for d in json.loads((DATA / "dishes.json").read_text(encoding="utf-8"))}
+INTENTS = {i["id"]: i for i in json.loads((DATA / "intents.json").read_text(encoding="utf-8"))}
 
 
 def obs(intent_id, **kw):

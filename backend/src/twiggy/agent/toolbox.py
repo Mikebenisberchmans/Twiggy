@@ -75,6 +75,7 @@ class McpToolbox:
         )
         self._client = Client(transport)
         self._specs: list[dict[str, Any]] = []
+        self._props: dict[str, set[str]] = {}
 
     async def __aenter__(self) -> McpToolbox:
         await self._client.__aenter__()
@@ -90,6 +91,10 @@ class McpToolbox:
             }
             for t in tools
         ]
+        self._props = {
+            s["function"]["name"]: set(s["function"]["parameters"].get("properties", {}))
+            for s in self._specs
+        }
         return self
 
     async def __aexit__(self, *exc: object) -> None:
@@ -100,6 +105,30 @@ class McpToolbox:
         return self._specs
 
     async def call(self, name: str, args: dict[str, Any]) -> ToolResult:
+        args, ignored = self._sanitise(name, args)
+        res = await self._call(name, args)
+        if ignored:  # tell the model, so it can correct itself instead of silently losing a filter
+            if res.ok:
+                res.data["ignored_arguments"] = ignored
+            else:
+                res.data.setdefault("error", {}).setdefault("details", {})["ignored_arguments"] = (
+                    ignored
+                )
+        return res
+
+    def _sanitise(self, name: str, args: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+        """Drop nulls and parameters the tool does not declare (models invent e.g. `user_id`).
+
+        The server would reject the whole call (`unexpected_keyword_argument`), wasting a step.
+        Unknown names are reported back via `ignored_arguments`."""
+        known = self._props.get(name)
+        clean = {k: v for k, v in args.items() if v is not None}
+        if known is None:
+            return clean, []
+        ignored = sorted(k for k in clean if k not in known)
+        return {k: v for k, v in clean.items() if k in known}, ignored
+
+    async def _call(self, name: str, args: dict[str, Any]) -> ToolResult:
         attempts = 3 if name in RETRY_SAFE else 1
         for attempt in range(attempts):
             try:

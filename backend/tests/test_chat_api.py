@@ -34,6 +34,7 @@ async def test_chat_streams_events_persists_and_resumes(app, make_user):
     assert any(e["type"] == "text" and "preview" in e["delta"] for e in ev)
     sid = ev[0]["session_id"]
     assert ev[-1]["gate"]["stage"] == "AWAIT_CONFIRM"
+    assert {"llm_seconds", "tool_seconds"} <= set(ev[-1]["timing"])
 
     # The live cart reflects the tool calls (what the UI's cart panel shows).
     assert (await u.get("/api/cart")).json()["item_count"] == 1

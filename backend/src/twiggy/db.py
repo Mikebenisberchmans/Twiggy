@@ -118,12 +118,14 @@ def init_engine(url: str | None = None) -> AsyncEngine:
     global _engine, _factory
     settings = get_settings()
     final_url, connect_args = normalize_database_url(url or settings.database_url)
+    connect_args.setdefault("command_timeout", settings.db_command_timeout_seconds)
+    connect_args.setdefault("timeout", settings.db_connect_timeout_seconds)
     _engine = create_async_engine(
         final_url,
         pool_size=settings.db_pool_size,
         max_overflow=settings.db_max_overflow,
         pool_pre_ping=True,
-        pool_recycle=1800,
+        pool_recycle=600,
         connect_args=connect_args,
     )
     _factory = async_sessionmaker(_engine, expire_on_commit=False)

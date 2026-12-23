@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -35,6 +36,13 @@ USER PROFILE (enforced by the server on every tool call; you cannot override it)
 {profile}
 
 HOW TO WORK
+- DECIDE BEFORE ANY TOOL CALL: does the message name something concrete (a dish, cuisine, diet/price/\
+spice/time constraint) or refer to what is already in the cart? If it names nothing ("something \
+nice", "surprise me", "food", "hungry", or "make it two" with an empty cart), reply with ONE short \
+question and call NO tools. Do not guess a dish for a vague wish.
+- Quantity words are not ambiguity: "for two", "for the office", "10 of them" mean quantity of the \
+best-rated matching dish. Do NOT ask which restaurant or how many portions; pick one, set the \
+quantity, preview it, and let the user change it.
 - Act first. If the request can be served with sensible defaults, call tools right away: \
 search_restaurants (use min_spice>=3 for "spicy", max_spice<=2 for "mild/less spicy", \
 max_price for per-dish budgets, max_eta_minutes for "in N minutes"), then add_to_cart, then \
@@ -93,6 +101,8 @@ class TurnResult:
     steps: int = 0
     order_placed: dict[str, Any] | None = None
     error: str | None = None
+    llm_seconds: float = 0.0  # wall time spent waiting on the model
+    tool_seconds: float = 0.0  # wall time spent in MCP tool calls (DB included)
 
 
 def _compact(data: dict[str, Any]) -> str:
@@ -110,6 +120,10 @@ def trim_history(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     while start < len(messages) and messages[start].get("role") != "user":
         start += 1
     return messages[start:] if start < len(messages) else messages[-2:]
+
+
+class TurnDeadlineError(Exception):
+    """The turn exceeded LLM_TURN_DEADLINE_SECONDS."""
 
 
 class Genie:
@@ -151,8 +165,11 @@ class Genie:
             await self._place_confirmed(state, history, result, seen_calls, out)
             gate.on_turn_end(state)
             return result
+        deadline = time.monotonic() + get_settings().llm_turn_deadline_seconds
         try:
             for step in range(self.max_steps):
+                if time.monotonic() > deadline:
+                    raise TurnDeadlineError
                 result.steps = step + 1
 
                 async def on_text(delta: str) -> None:
@@ -172,9 +189,13 @@ class Genie:
                         "update the cart and call preview_order again."
                     )
                 system = {"role": "system", "content": content}
-                llm_res = await self.llm.complete(
-                    [system, *trim_history(history)], self.tools.specs, on_text
-                )
+                t_llm = time.monotonic()
+                try:
+                    llm_res = await self.llm.complete(
+                        [system, *trim_history(history)], self.tools.specs, on_text
+                    )
+                finally:
+                    result.llm_seconds += time.monotonic() - t_llm
                 result.usage.add(llm_res.usage)
                 history.append(llm_res.assistant_message())
                 if not llm_res.tool_calls:
@@ -192,6 +213,14 @@ class Genie:
                 )
                 history.append({"role": "assistant", "content": result.reply})
                 await out({"type": "text", "delta": result.reply})
+        except TurnDeadlineError:
+            result.error = "turn deadline exceeded"
+            result.reply = (
+                "This is taking longer than expected, so I stopped. Your cart is safe "
+                "(see the panel on the right). Please send your request again."
+            )
+            history.append({"role": "assistant", "content": result.reply})
+            await out({"type": "text", "delta": result.reply})
         except LLMError as exc:
             log.error("LLM failure: %s", exc)
             result.error = str(exc)
@@ -267,7 +296,9 @@ class Genie:
         if refusal is not None:
             ok, data = False, refusal
         else:
+            t_tool = time.monotonic()
             res = await self.tools.call(tc.name, eff_args)
+            result.tool_seconds += time.monotonic() - t_tool
             ok, data = res.ok, res.data
             gate.on_tool_result(state, tc.name, eff_args, ok, data)
 

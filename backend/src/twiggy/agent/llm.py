@@ -96,10 +96,14 @@ class _Retry(Exception):
 
 
 def backoff_delay(
-    attempt: int, retry_after: float | None = None, base: float = 0.8, cap: float = 20.0
+    attempt: int, retry_after: float | None = None, base: float = 1.0, cap: float = 20.0
 ) -> float:
-    """Exponential backoff with full jitter; never shorter than the server's Retry-After."""
-    jittered = random.uniform(0, min(cap, base * 2**attempt))
+    """Exponential backoff with *equal* jitter (half fixed, half random).
+
+    Full jitter can return ~0s, which is useless against a 503 "high demand" spike; equal jitter
+    keeps a floor that doubles each attempt. Never shorter than the server's Retry-After."""
+    exp = min(cap, base * 2**attempt)
+    jittered = exp / 2 + random.uniform(0, exp / 2)
     return max(jittered, retry_after or 0.0)
 
 
@@ -134,7 +138,13 @@ class OpenAICompatLLM:
                     await on_text(t)
 
             try:
-                result = await self._once(messages, tools, sink)
+                # After repeated overload errors, switch to the fallback model if one is configured.
+                model = (
+                    self.s.llm_fallback_model
+                    if (self.s.llm_fallback_model and attempt >= 2)
+                    else self.s.llm_model
+                )
+                result = await self._once(messages, tools, sink, model)
                 if not result.content and not result.tool_calls:
                     raise _Retry("empty completion")
                 return result
@@ -157,15 +167,21 @@ class OpenAICompatLLM:
         raise LLMError(f"LLM unavailable after {self.s.llm_max_retries + 1} attempts: {last}")
 
     async def _once(
-        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], sink: TextSink
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        sink: TextSink,
+        model: str | None = None,
     ) -> LLMResult:
         payload: dict[str, Any] = {
-            "model": self.s.llm_model,
+            "model": model or self.s.llm_model,
             "messages": messages,
             "stream": True,
             "stream_options": {"include_usage": True},
-            "temperature": 0.2,
+            "temperature": self.s.llm_temperature,
         }
+        if self.s.llm_reasoning_effort:
+            payload["reasoning_effort"] = self.s.llm_reasoning_effort
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"

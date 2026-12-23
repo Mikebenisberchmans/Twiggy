@@ -119,6 +119,20 @@ Policy: **act when it is cheap and reversible, ask when there is no sensible def
 * **Genie loop**: step cap, repeated-identical-call guard, malformed tool arguments returned to the model as errors,
   and a graceful message (cart untouched) if the LLM is down.
 
+## Findings from the first live eval
+
+Observed from the console log of a real run (the summary file was never written, so anything about *why* an intent failed
+is a hypothesis until it is re-run with the fixed harness):
+
+| Observation | Evidence | Change |
+|---|---|---|
+| Report crashed after ~2 h | `UnicodeEncodeError` writing `₹` with cp1252 | All file IO is UTF-8, stdout reconfigured, results journaled per intent, summary written in a `finally`. |
+| Two intents took ~1,720 s while the rest took 20-100 s | both stalled together; ends with "connection was closed in the middle of operation" | No client-side DB timeout existed, so a dead pooled connection blocked ~30 min. Added `command_timeout`/connect `timeout` (retried by `run_tx`), `pool_recycle=600`, a per-turn deadline in Genie and a per-intent timeout in the harness. |
+| Model passed parameters the tool does not have | `unexpected_keyword_argument` on `add_to_cart`, `search_restaurants` | Toolbox drops nulls and undeclared args before calling and returns `ignored_arguments` so the model can correct itself. A made-up `user_id`/`diet` argument can never take effect. |
+| 503 "high demand" retried after 0.1 s | LLM retry log | Equal-jitter backoff (floor doubles each attempt), optional `LLM_FALLBACK_MODEL`. |
+| Same prompt, different outcome | "chicken biryani for two": 3 of 5 passed; "make it two": 5 of 5 | Prompt now treats quantity phrases as quantity (no "which restaurant?" question) and requires a decide-before-tools check for vague requests. `LLM_TEMPERATURE` is configurable. Needs a re-run to confirm. |
+| Slow even without stalls (20-100 s) | per-intent latency | Cannot be attributed from the log. The report now splits time in the LLM from time in tools; reasoning effort is configurable. |
+
 ## Data model
 
 `users` · `restaurants` · `dishes` · `cart_items (user_id, dish_id)` · `confirmations` · `orders` · `order_events` ·

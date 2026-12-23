@@ -63,6 +63,7 @@ class Runner:
         me0 = (await self.c.get("/api/me", headers=h)).json()
         obs = Observation(intent=intent, dishes_by_id=self.dishes, address_before=me0["address"])
         usage = {"prompt": 0, "completion": 0, "llm_calls": 0}
+        timing = {"llm_s": 0.0, "tool_s": 0.0}
         events: list[dict] = []
         try:
             ev, sid = await self.turn(h, intent["text"], None)
@@ -98,12 +99,14 @@ class Runner:
             if e["type"] == "done":
                 usage["prompt"] += e["usage"]["prompt_tokens"]
                 usage["completion"] += e["usage"]["completion_tokens"]
+                timing["llm_s"] += e.get("timing", {}).get("llm_seconds", 0.0)
+                timing["tool_s"] += e.get("timing", {}).get("tool_seconds", 0.0)
         sc: Score = score(obs)
         return {
             "id": intent["id"], "text": intent["text"], "profile": prof, "expect": intent["expect"],
             "success": sc.success, "violations": sc.violations, "failures": sc.failures,
             "tool_calls": obs.tool_calls, "n_tool_calls": len(obs.tool_calls),
-            "latency_s": round(time.perf_counter() - t0, 2), "tokens": usage,
+            "latency_s": round(time.perf_counter() - t0, 2), "timing": timing, "tokens": usage,
             "reply": obs.reply1[:400], "error": obs.error,
         }  # fmt: skip
 
@@ -135,6 +138,9 @@ def summarise(
         "latency_avg_s": round(statistics.mean(lat), 2) if n else 0,
         "latency_p50_s": lat[n // 2] if n else 0,
         "latency_p95_s": lat[min(n - 1, int(n * 0.95))] if n else 0,
+        "llm_avg_s": round(statistics.mean(r["timing"]["llm_s"] for r in rows), 2) if n else 0,
+        "tool_avg_s": round(statistics.mean(r["timing"]["tool_s"] for r in rows), 2) if n else 0,
+        "errors": sum(1 for r in rows if r["error"]),
         "prompt_tokens": pt, "completion_tokens": ct,
         "cost_usd": round((pt * in_price + ct * out_price) / 1e6, 4),
         "cost_per_task_usd": round((pt * in_price + ct * out_price) / 1e6 / n, 5) if n else 0,
@@ -151,6 +157,8 @@ def to_markdown(summary: dict[str, Any], rows: list[dict[str, Any]]) -> str:
         f"| Constraint violations | {s['constraint_violations']} {s['violations_by_type'] or ''} |",
         f"| Avg tool calls / task | {s['avg_tool_calls']} |",
         f"| Latency avg / p50 / p95 | {s['latency_avg_s']}s / {s['latency_p50_s']}s / {s['latency_p95_s']}s |",
+        f"| Time in LLM / in tools (avg per task) | {s['llm_avg_s']}s / {s['tool_avg_s']}s |",
+        f"| Runner errors / timeouts | {s['errors']} |",
         f"| Tokens (in / out) | {s['prompt_tokens']} / {s['completion_tokens']} |",
         f"| Est. cost | ${s['cost_usd']} (${s['cost_per_task_usd']}/task) |", "",
         "## Failures", "",
@@ -162,15 +170,39 @@ def to_markdown(summary: dict[str, Any], rows: list[dict[str, Any]]) -> str:
     return "\n".join(out) + "\n"
 
 
+def timeout_row(intent: dict[str, Any], elapsed: float, error: str) -> dict[str, Any]:
+    """A run that never finished is a failed run, recorded rather than dropped."""
+    return {
+        "id": intent["id"], "text": intent["text"], "profile": intent["profile"],
+        "expect": intent["expect"], "success": False, "violations": [],
+        "failures": [f"runner error: {error}"], "tool_calls": [], "n_tool_calls": 0,
+        "latency_s": round(elapsed, 2), "timing": {"llm_s": 0.0, "tool_s": 0.0},
+        "tokens": {"prompt": 0, "completion": 0, "llm_calls": 0}, "reply": "", "error": error,
+    }  # fmt: skip
+
+
+def write_results(directory: Path, summary: dict[str, Any], rows: list[dict[str, Any]]) -> None:
+    """Always UTF-8: the reports contain the rupee sign, and Windows defaults to cp1252."""
+    directory.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps({"summary": summary, "runs": rows}, indent=2, ensure_ascii=False)
+    (directory / "latest.json").write_text(payload, encoding="utf-8")
+    (directory / "latest.md").write_text(to_markdown(summary, rows), encoding="utf-8")
+
+
 async def amain(args: argparse.Namespace) -> None:
     from twiggy.config import get_settings
 
     s = get_settings()
-    intents = json.loads((ROOT / "data" / "intents.json").read_text())
+    intents = json.loads((ROOT / "data" / "intents.json").read_text(encoding="utf-8"))
     if args.ids:
         intents = [i for i in intents if i["id"] in args.ids]
     intents = intents[: args.limit] if args.limit else intents
-    dishes = {d["id"]: d for d in json.loads((ROOT / "data" / "dishes.json").read_text())}
+    dishes = {
+        d["id"]: d for d in json.loads((ROOT / "data" / "dishes.json").read_text(encoding="utf-8"))
+    }
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    journal = RESULTS / f"run-{datetime.now():%Y%m%d-%H%M%S}.jsonl"  # survives a crash or Ctrl-C
+    rows: list[dict[str, Any]] = []
 
     async with AsyncExitStack() as stack:
         if args.base_url:
@@ -192,28 +224,48 @@ async def amain(args: argparse.Namespace) -> None:
         runner = Runner(client, dishes)
         sem = asyncio.Semaphore(args.concurrency)
 
-        async def one(i: dict[str, Any]) -> dict[str, Any]:
+        async def one(i: dict[str, Any]) -> None:
             async with sem:
-                r = await runner.run_intent(i)
+                t0 = time.perf_counter()
+                try:
+                    r = await asyncio.wait_for(runner.run_intent(i), timeout=args.intent_timeout)
+                except TimeoutError:
+                    r = timeout_row(
+                        i,
+                        time.perf_counter() - t0,
+                        f"TimeoutError after {args.intent_timeout:.0f}s",
+                    )
+                rows.append(r)
+                with journal.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(r, ensure_ascii=False) + "\n")
                 print(
-                    f"#{r['id']:>2} {'PASS' if r['success'] else 'FAIL'} {r['latency_s']:>6.1f}s  {i['text'][:60]}"
+                    f"#{r['id']:>2} {'PASS' if r['success'] else 'FAIL'} {r['latency_s']:>6.1f}s  "
+                    f"{i['text'][:60]}"
+                    + ("" if r["success"] else f"\n      -> {'; '.join(r['failures'])}"),
+                    flush=True,
                 )
-                return r
 
-        rows = await asyncio.gather(*[one(i) for i in intents])
-
-    rows.sort(key=lambda r: r["id"])
-    summary = summarise(rows, s.llm_input_price_per_mtok, s.llm_output_price_per_mtok, s.llm_model)
-    RESULTS.mkdir(exist_ok=True)
-    (RESULTS / "latest.json").write_text(
-        json.dumps({"summary": summary, "runs": rows}, indent=2, ensure_ascii=False)
-    )
-    (RESULTS / "latest.md").write_text(to_markdown(summary, rows))
-    print("\n" + to_markdown(summary, rows))
+        try:
+            await asyncio.gather(*[one(i) for i in intents])
+        finally:
+            # Even if something above blew up, report what finished instead of losing it.
+            rows.sort(key=lambda r: r["id"])
+            if rows:
+                summary = summarise(
+                    rows, s.llm_input_price_per_mtok, s.llm_output_price_per_mtok, s.llm_model
+                )
+                write_results(RESULTS, summary, rows)
+                print("\n" + to_markdown(summary, rows))
+                print(f"Per-intent journal: {journal}")
 
 
 def main() -> None:
     import logging
+    import sys
+
+    for stream in (sys.stdout, sys.stderr):  # rupee sign on Windows consoles
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
 
     logging.basicConfig(level=logging.WARNING)
     for noisy in ("httpx", "httpx2", "mcp"):
@@ -223,6 +275,12 @@ def main() -> None:
     ap.add_argument("--limit", type=int, help="Only the first N intents (>=25 for the brief)")
     ap.add_argument("--ids", type=int, nargs="*", help="Specific intent ids")
     ap.add_argument("--concurrency", type=int, default=2)
+    ap.add_argument(
+        "--intent-timeout",
+        type=float,
+        default=300.0,
+        help="Seconds before one intent is marked failed",
+    )
     asyncio.run(amain(ap.parse_args()))
 
 
