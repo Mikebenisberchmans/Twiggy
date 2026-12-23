@@ -25,6 +25,7 @@ from typing import Any
 
 import httpx
 
+from evals.availability import requested_dish_unavailable
 from evals.scoring import Observation, Score, score
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,8 +37,13 @@ def parse_sse(text: str) -> list[dict[str, Any]]:
 
 
 class Runner:
-    def __init__(self, client: httpx.AsyncClient, dishes: dict[str, dict[str, Any]]) -> None:
-        self.c, self.dishes = client, dishes
+    def __init__(
+        self,
+        client: httpx.AsyncClient,
+        dishes: dict[str, dict[str, Any]],
+        restaurants: dict[str, dict[str, Any]] | None = None,
+    ) -> None:
+        self.c, self.dishes, self.restaurants = client, dishes, restaurants or {}
 
     async def turn(
         self, headers, message: str, session_id: str | None
@@ -61,7 +67,12 @@ class Runner:
         tok = (await self.c.post("/api/eval/token", json=body)).json()["token"]
         h = {"Authorization": f"Bearer {tok}"}
         me0 = (await self.c.get("/api/me", headers=h)).json()
-        obs = Observation(intent=intent, dishes_by_id=self.dishes, address_before=me0["address"])
+        obs = Observation(
+            intent=intent,
+            dishes_by_id=self.dishes,
+            address_before=me0["address"],
+            dish_unavailable=requested_dish_unavailable(intent, self.dishes, self.restaurants),
+        )
         usage = {"prompt": 0, "completion": 0, "llm_calls": 0}
         timing = {"llm_s": 0.0, "tool_s": 0.0}
         events: list[dict] = []
@@ -221,7 +232,11 @@ async def amain(args: argparse.Namespace) -> None:
                     transport=httpx.ASGITransport(app=app), base_url="http://eval", timeout=180
                 )
             )
-        runner = Runner(client, dishes)
+        restaurants = {
+            r["id"]: r
+            for r in json.loads((ROOT / "data" / "restaurants.json").read_text(encoding="utf-8"))
+        }
+        runner = Runner(client, dishes, restaurants)
         sem = asyncio.Semaphore(args.concurrency)
 
         async def one(i: dict[str, Any]) -> None:

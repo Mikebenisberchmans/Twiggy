@@ -93,3 +93,35 @@ def test_high_value_requires_second_confirmation():
 def test_runner_errors_count_as_failures():
     s = score(obs(4, error="TimeoutError: boom"))
     assert not s.success and "runner error" in s.failures[0]
+
+
+RESTAURANTS = {
+    r["id"]: r for r in json.loads((DATA / "restaurants.json").read_text(encoding="utf-8"))
+}
+
+
+def test_unavailable_dish_is_detected_from_the_dataset():
+    from evals.availability import requested_dish_unavailable as unavailable
+
+    # chicken biryani is sold in Mumbai, Chennai and Hyderabad only
+    assert not unavailable(INTENTS[8], DISHES, RESTAURANTS)  # Mumbai
+    assert unavailable(INTENTS[15], DISHES, RESTAURANTS)  # Delhi
+    assert unavailable(INTENTS[29], DISHES, RESTAURANTS)  # Pune
+    # constraint-style requests are never "unavailable"
+    assert not unavailable(INTENTS[1], DISHES, RESTAURANTS)
+    assert not unavailable(INTENTS[2], DISHES, RESTAURANTS)
+
+
+def test_unavailable_dish_expects_an_honest_alternative_not_a_substitution():
+    ok = obs(29, reply1="Not available in Pune. Would you like butter chicken instead?")
+    ok.dish_unavailable = True
+    assert score(ok).success
+
+    silent = obs(29, reply1="Here you go.", preview={"total": 200, "items": []})
+    silent.dish_unavailable = True
+    s = score(silent)
+    assert not s.success and "substituted a different dish without asking" in s.failures
+
+    mute = obs(29, reply1="")
+    mute.dish_unavailable = True
+    assert not score(mute).success

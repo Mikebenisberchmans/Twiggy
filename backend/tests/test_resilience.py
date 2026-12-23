@@ -110,3 +110,13 @@ def test_markdown_report_has_latency_split(n):
     rows = [timeout_row(intent, 1.0, "e")]
     md = to_markdown(summarise(rows, 0.3, 2.5, "m"), rows)
     assert "Time in LLM / in tools" in md and "Runner errors" in md
+
+
+def test_gemini_quota_wait_is_read_from_the_429_body():
+    from twiggy.agent.llm import MAX_SERVER_DELAY, server_retry_delay
+
+    body = '[{"error":{"code":429,"details":[{"@type":"x.RetryInfo","retryDelay":"23s"}]}}]'
+    assert server_retry_delay(body) == 23.0
+    assert server_retry_delay("Please retry in 7.5s.") == 7.5
+    assert server_retry_delay('"retryDelay": "9999s"') == MAX_SERVER_DELAY
+    assert server_retry_delay("boom") is None

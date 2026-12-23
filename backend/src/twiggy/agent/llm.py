@@ -17,6 +17,7 @@ import asyncio
 import json
 import logging
 import random
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -87,6 +88,21 @@ class LLM(Protocol):
         tools: list[dict[str, Any]],
         on_text: TextSink | None = None,
     ) -> LLMResult: ...
+
+
+_RETRY_DELAY_RE = re.compile(r'"retryDelay"\s*:\s*"([\d.]+)s"|retry in ([\d.]+)\s*s', re.IGNORECASE)
+MAX_SERVER_DELAY = 60.0
+
+
+def server_retry_delay(body: str) -> float | None:
+    """Gemini reports quota waits in the 429 body (RetryInfo.retryDelay), not in Retry-After."""
+    m = _RETRY_DELAY_RE.search(body)
+    if not m:
+        return None
+    try:
+        return min(float(m.group(1) or m.group(2)), MAX_SERVER_DELAY)
+    except ValueError:
+        return None
 
 
 class _Retry(Exception):
@@ -193,13 +209,13 @@ class OpenAICompatLLM:
         text_parts: list[str] = []
         async with self._client.stream("POST", url, json=payload, headers=headers) as resp:
             if resp.status_code != 200:
-                body = (await resp.aread()).decode("utf-8", "replace")[:500]
+                raw = (await resp.aread()).decode("utf-8", "replace")
+                body = raw[:500]
                 if resp.status_code in _RETRYABLE_STATUS:
                     ra = resp.headers.get("retry-after")
-                    raise _Retry(
-                        f"HTTP {resp.status_code}: {body}",
-                        float(ra) if ra and ra.replace(".", "").isdigit() else None,
-                    )
+                    wait = float(ra) if ra and ra.replace(".", "").isdigit() else None
+                    wait = wait if wait is not None else server_retry_delay(raw)
+                    raise _Retry(f"HTTP {resp.status_code}: {body[:200]}", wait)
                 raise LLMError(f"LLM HTTP {resp.status_code}: {body}")
             async for line in resp.aiter_lines():
                 if not line.startswith("data:"):

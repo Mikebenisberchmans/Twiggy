@@ -106,7 +106,7 @@ from the raw dataset (independent of the server's guardrail code). It reports ta
 writes `backend/evals/results/latest.{md,json}`.
 
 **Results:** a first live run (Gemini, 40 intents, concurrency 2) printed 37 PASS / 3 FAIL (#4 "something nice",
-#15 and #29 "chicken biryani for two"). The run then crashed while writing the report (Windows cp1252 could not encode
+#15 and #29 "chicken biryani for two", which the dataset cannot satisfy in Delhi and Pune; see ARCHITECTURE.md). The run then crashed while writing the report (Windows cp1252 could not encode
 `₹`), so the summary table and the failure reasons were lost; that is fixed (see ARCHITECTURE.md → *Findings from the
 first live eval*). Re-run to get the full table, and paste `evals/results/latest.md` here.
 

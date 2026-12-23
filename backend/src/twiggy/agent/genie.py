@@ -69,6 +69,9 @@ ask "Shall I place this order?". Do not ask for a second confirmation yourself; 
 - If a dish the user wants conflicts with their diet or allergens (ALLERGEN_CONFLICT / \
 DIET_CONFLICT, or it is simply not offered), do NOT add it and do not work around it. Say so \
 plainly and offer a safe alternative found via search_restaurants.
+- If the dish the user named is not offered near them (searches return no dish with that name, \
+only different ones), say so plainly, suggest the closest alternative as a question, and add \
+NOTHING to the cart until they agree. Never swap in a different dish silently.
 - If a restaurant name the user gave does not exist, say so and offer to search by cuisine or dish.
 - If something is closed, out of range, or the cart holds another restaurant (CART_RESTAURANT_\
 CONFLICT), explain and ask before using replace_cart.
