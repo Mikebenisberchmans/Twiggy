@@ -18,6 +18,7 @@ from twiggy.schemas import (
     AuthOut,
     CartOut,
     DayType,
+    DismissedOut,
     EvalTokenIn,
     Favourites,
     LoginIn,
@@ -30,10 +31,11 @@ from twiggy.schemas import (
     QuerySuggestions,
     SearchResult,
     SignupIn,
+    SuggestionPanel,
 )
 from twiggy.security import create_token
 from twiggy.services import cart as cart_svc
-from twiggy.services import catalog, orders, suggestions
+from twiggy.services import catalog, orders, suggestions, weather
 from twiggy.services import users as users_svc
 
 router = APIRouter(prefix="/api")
@@ -143,6 +145,25 @@ async def menu(
 
 
 # ------------------------------------------------------------------------------ suggestions
+@router.get("/suggestions", response_model=SuggestionPanel, tags=["suggestions"])
+async def suggestion_panel(uid: UserId, session_id: uuid.UUID | None = None) -> SuggestionPanel:
+    """This search, For the weather and For you, deduplicated against each other."""
+    city = (await run_tx(lambda s: users_svc.get_user(s, uid))).city
+    # Fetched between transactions: a slow weather API must not hold a DB connection.
+    current = await weather.current(city)
+    return await run_tx(lambda s: suggestions.panel(s, uid, session_id, current))
+
+
+class DismissIn(BaseModel):
+    dish_id: str = Field(min_length=1, max_length=40)
+
+
+@router.post("/suggestions/dismissals", response_model=DismissedOut, tags=["suggestions"])
+async def dismiss_suggestion(uid: UserId, body: DismissIn) -> DismissedOut:
+    """ "Not interested". Repeating it is harmless."""
+    return await run_tx(lambda s: suggestions.dismiss(s, uid, body.dish_id))
+
+
 @router.get("/suggestions/overall", response_model=OverallSuggestions, tags=["suggestions"])
 async def overall_suggestions(uid: UserId, day: DayType | None = None) -> OverallSuggestions:
     return await run_tx(lambda s: suggestions.overall(s, uid, day))

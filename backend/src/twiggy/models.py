@@ -80,6 +80,13 @@ class CartItem(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class DismissedSuggestion(Base):
+    __tablename__ = "dismissed_suggestions"
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    dish_id: Mapped[str] = mapped_column(ForeignKey("dishes.id"), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class Confirmation(Base):
     __tablename__ = "confirmations"
     id: Mapped[str] = mapped_column(Text, primary_key=True)

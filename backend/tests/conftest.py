@@ -28,6 +28,7 @@ from fastmcp.exceptions import ToolError
 from twiggy import db
 from twiggy.main import create_app
 from twiggy.seeding import apply_migrations, seed_catalog
+from twiggy.services import weather
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 RESTAURANTS = {r["id"]: r for r in json.loads((DATA / "restaurants.json").read_text())}
@@ -51,6 +52,19 @@ async def http(app) -> AsyncIterator[httpx.AsyncClient]:
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as c:
         yield c
+
+
+@pytest.fixture(autouse=True)
+def no_real_weather(monkeypatch):
+    """Tests never reach Open-Meteo: it is "down" unless a test says otherwise."""
+
+    async def down(*args, **kwargs):
+        raise httpx.ConnectError("no network in tests")
+
+    weather.clear_cache()
+    monkeypatch.setattr(weather, "_get_json", down)
+    yield
+    weather.clear_cache()
 
 
 class TestUser:

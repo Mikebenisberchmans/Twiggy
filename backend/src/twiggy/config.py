@@ -49,6 +49,12 @@ class Settings(BaseSettings):
     # A restaurant or dish becomes a favourite once it is in MORE than this many orders.
     favourite_after_orders: int = Field(default=2, ge=1)
 
+    # --- Weather (Open-Meteo, no API key) ---
+    weather_api_url: str = "https://api.open-meteo.com/v1/forecast"
+    weather_timeout_seconds: float = 2.5
+    weather_cache_seconds: float = 30 * 60
+    weather_retry_seconds: float = 60  # how long a failed lookup is not retried
+
     # --- Order simulator ---
     # Real seconds = simulated seconds / sim_speedup. 30 => a 30 min order lasts ~1 min.
     sim_speedup: float = 30.0

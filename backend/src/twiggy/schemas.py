@@ -244,6 +244,44 @@ class QuerySuggestions(BaseModel):
     groups: list[SuggestionGroup] = Field(default_factory=list)
 
 
+WeatherCondition = Literal["hot", "chilly", "rainy", "pleasant"]
+WeatherTheme = Literal["amber", "blue", "breeze"]
+
+
+class WeatherInfo(BaseModel):
+    city: str
+    temp_c: float
+    condition: WeatherCondition
+    label: str
+    theme: WeatherTheme
+
+
+class SuggestionSection(BaseModel):
+    dishes: list[SuggestedDish] = Field(default_factory=list)
+
+
+class SearchSection(SuggestionSection):
+    key: str | None = Field(default=None, description="Changes when there is a new search")
+    query_text: str | None = None
+    picked: list[str] = Field(default_factory=list, description="Dishes Genie chose")
+
+
+class WeatherSection(SuggestionSection):
+    info: WeatherInfo
+
+
+class SuggestionPanel(BaseModel):
+    """All sections in one response, so that no dish appears twice."""
+
+    this_search: SearchSection
+    for_you: SuggestionSection
+    weather: WeatherSection | None = Field(description="None when the weather is unavailable")
+
+
+class DismissedOut(BaseModel):
+    dish_id: str
+
+
 # ------------------------------------------------------------------ orders
 class PreviewOut(BaseModel):
     confirmation_id: str = Field(description="Required by place_order. Single use, expires.")
