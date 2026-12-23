@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from twiggy.agent import gate
 from twiggy.agent.gate import GateState
-from twiggy.agent.llm import LLM, LLMError, Usage
+from twiggy.agent.llm import LLM, LLMError, LLMResult, ToolCall, Usage
 from twiggy.agent.toolbox import McpToolbox
 from twiggy.config import get_settings
 
@@ -53,8 +54,9 @@ editing it.
 (restaurant, items x qty, total in ₹, ETA in minutes) and ask "Shall I place this order?". \
 NEVER call place_order until the user has replied yes to that preview. If place_order is \
 refused with USER_CONFIRMATION_REQUIRED, just ask for the yes.
-- If preview_order says requires_acknowledgement, tell the user the total and why it needs a \
-second confirmation; the system handles the second yes.
+- Never ask about the budget before preview_order: call it first. If it says \
+requires_acknowledgement, say the total is more than their budget (or is a high-value order) and \
+ask "Shall I place this order?". Do not ask for a second confirmation yourself; the system does.
 - If a dish the user wants conflicts with their diet or allergens (ALLERGEN_CONFLICT / \
 DIET_CONFLICT, or it is simply not offered), do NOT add it and do not work around it. Say so \
 plainly and offer a safe alternative found via search_restaurants.
@@ -144,6 +146,11 @@ class Genie:
             return result
 
         seen_calls: dict[str, int] = {}
+        if state.stage == "CLEARED" and state.acked:
+            # Two explicit yeses: nothing is left to decide, so do not leave it to the model.
+            await self._place_confirmed(state, history, result, seen_calls, out)
+            gate.on_turn_end(state)
+            return result
         try:
             for step in range(self.max_steps):
                 result.steps = step + 1
@@ -196,6 +203,35 @@ class Genie:
         finally:
             gate.on_turn_end(state)
         return result
+
+    async def _place_confirmed(
+        self,
+        state: GateState,
+        history: list[dict[str, Any]],
+        result: TurnResult,
+        seen: dict[str, int],
+        out: Emit,
+    ) -> None:
+        call = ToolCall(
+            id=f"call_{uuid.uuid4().hex}",
+            name="place_order",
+            arguments=json.dumps({"confirmation_id": state.confirmation_id}),
+        )
+        history.append(LLMResult(content="", tool_calls=[call]).assistant_message())
+        await self._run_tool_call(call, state, history, result, seen, out)
+        order = result.order_placed
+        if order:
+            result.reply = (
+                f"Done. Order {order['order_id']} is placed: ₹{order['total']}, "
+                f"arriving in about {order['eta_minutes']} minutes."
+            )
+        else:
+            result.reply = (
+                "I couldn't place the order. Your cart is safe; "
+                "ask me to check out again for a fresh preview."
+            )
+        history.append({"role": "assistant", "content": result.reply})
+        await out({"type": "text", "delta": result.reply})
 
     async def _run_tool_call(
         self,

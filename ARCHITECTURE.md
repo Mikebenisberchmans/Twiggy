@@ -93,11 +93,12 @@ Policy: **act when it is cheap and reversible, ask when there is no sensible def
 * It asks **one** question only when it truly cannot choose ("something nice", or "make it two" with an empty cart).
   This part is prompt policy, measured by the eval's `asks_clarifying_question` intents.
 * Spending is gated by code, not policy (`agent/gate.py`): `NONE → AWAIT_CONFIRM → CLEARED → placed`. The gate
-  - clears only on a strict affirmative ("yes", "go ahead", "haan kar do"). "yes but make it two", any question, any
+  - clears only on a strict affirmative ("yes", "go ahead", "haan kar do", 👍). "yes but make it two", any question, any
     digit or negation is **not** consent;
   - ignores consent for a different cart (any cart change or new preview invalidates it) and after the turn ends;
   - refuses a `place_order` whose id is not the one previewed, and never lets the model set `acknowledge_warnings`.
-    High-value/over-budget orders need a *second, separate* yes, and that prompt is a fixed string, not LLM output;
+    High-value/over-budget orders need a *second, separate* yes, and that prompt is a fixed string, not LLM output.
+    After the second yes the loop calls `place_order` itself; a plain "no" to either question stops with a fixed reply;
   - only allows `replace_cart` after the user agreed to drop the old cart.
 * The web UI's **Confirm order** button sends `action: "confirm"`, which is consent without parsing words at all.
 * The server repeats every one of these checks, so the gate is defence in depth that also stops a manipulated model from

@@ -363,3 +363,18 @@ def test_history_trim_never_splits_tool_pairs():
     assert sum(m["role"] == "tool" for m in trimmed) == sum(
         bool(m.get("tool_calls")) for m in trimmed
     )
+
+
+async def test_over_budget_asks_twice_then_checks_out_without_the_model(app, make_user):
+    u = await make_user("nonveg", [], "Bengaluru", 50)
+    d = find_dish("Bengaluru", veg_type="nonveg", price=lambda p: p > 50)
+    history, state = [], GateState()
+    llm = Scripted(call("add_to_cart", dish_id=d["id"]), call("preview_order"), "Shall I?")
+    await run(app, u, llm, "order", history, state)
+
+    silent = Scripted()
+    r = await run(app, u, silent, "yes", history, state)
+    assert "more than your budget" in r.reply
+    r = await run(app, u, silent, "👍", history, state)
+    assert r.order_placed is not None and silent.calls == 0
+    assert len((await u.get("/api/orders")).json()) == 1

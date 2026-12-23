@@ -224,3 +224,36 @@ def test_geo_eta():
     assert travel_minutes(0) == 3  # floor
     assert eta_minutes(15, 4.2) == 15 + 11
     assert canonical_city("bangalore") == "Bengaluru" and canonical_city("Atlantis") is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["👍", "👍🏽", "✅", "yes i confirm", "yes go ahead and place the order", "checkout", "ok 👍"],
+)
+def test_positive_replies_and_symbols(text):
+    assert gate.is_affirmative(text)
+
+
+@pytest.mark.parametrize("text", ["👎", "👍 but remove the coke", "go ahead and add a naan"])
+def test_symbols_and_extras_are_not_consent(text):
+    assert not gate.is_affirmative(text)
+
+
+@pytest.mark.parametrize("first_yes", [False, True])
+def test_no_stops_an_over_budget_order_at_either_question(first_yes):
+    s = _awaiting(requires_ack=True)
+    if first_yes:
+        gate.on_user_message(s, "yes")
+    assert gate.on_user_message(s, "no") == gate.DECLINED_REPLY
+    assert s.stage == "NONE" and s.confirmation_id is None
+
+
+def test_no_with_an_edit_goes_to_the_model():
+    assert not gate.is_refusal("no, remove the coke")
+
+
+def test_no_second_preview_once_the_user_said_yes():
+    s = _awaiting()
+    gate.on_user_message(s, "yes")
+    _, refusal = gate.check_tool_call(s, "preview_order", {})
+    assert refusal["error"]["code"] == "ALREADY_CONFIRMED"

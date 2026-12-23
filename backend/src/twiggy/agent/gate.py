@@ -23,12 +23,12 @@ _YES = {
     "yes", "y", "yep", "yup", "yeah", "yea", "ya", "yess", "sure", "ok", "okay", "k", "confirm",
     "confirmed", "go", "ahead", "proceed", "place", "it", "order", "do", "done", "please", "pls",
     "good", "great", "fine", "perfect", "correct", "right", "absolutely", "definitely", "looks",
-    "that", "thats", "that's", "works", "the", "sounds", "haan", "han", "ha", "haa", "kar", "karo", "theek", "thik", "hai", "bilkul", "ji", "now", "go-ahead", "lets", "let's",
+    "that", "thats", "that's", "works", "i", "checkout", "the", "sounds", "haan", "han", "ha", "haa", "kar", "karo", "theek", "thik", "hai", "bilkul", "ji", "now", "go-ahead", "lets", "let's",
 }  # fmt: skip
 _YES_ANCHORS = {
     "yes", "y", "yep", "yup", "yeah", "yea", "ya", "yess", "sure", "ok", "okay", "confirm",
     "confirmed", "proceed", "haan", "han", "ha", "haa", "bilkul", "theek", "thik", "perfect",
-    "absolutely", "definitely", "go", "place", "karo", "kar", "looks", "sounds",
+    "absolutely", "definitely", "go", "place", "karo", "kar", "looks", "sounds", "checkout",
 }  # fmt: skip
 _BLOCKERS = {
     "no", "not", "dont", "don't", "nope", "nah", "wait", "hold", "but", "however", "change",
@@ -40,16 +40,30 @@ _PHRASES = {
     "that's fine", "thats fine", "that's good", "thats good", "kar do", "haan kar do",
     "theek hai", "thik hai", "chalega", "done deal", "yes do it", "yes place it",
 }  # fmt: skip
-_MAX_WORDS = 7
+_MAX_WORDS = 9
+_THUMBS_UP = ("👍", "👌", "✅")
+_THUMBS_DOWN = ("👎", "❌")
+# A refusal with nothing else in it. "no, remove the coke" is an edit and goes to the model.
+_NO_ANCHORS = {"no", "nope", "nah", "cancel", "stop", "dont", "don't", "nahi", "mat"}
+_NO_WORDS = _NO_ANCHORS | {"it", "the", "order", "please", "pls", "thanks", "place", "do", "karo"}
+
+
+def _words(text: str) -> list[str]:
+    cleaned = re.sub(r"[^\w\s']", " ", text.lower().replace("’", "'"))
+    cleaned = re.sub(r"[\ufe0f\U0001f3fb-\U0001f3ff]", " ", cleaned)  # emoji modifiers
+    # "go ahead and place the order" is one yes, not a yes plus an extra request.
+    cleaned = re.sub(r"\band (?=(place|order|checkout|confirm)\b)", "", cleaned)
+    return cleaned.split()
 
 
 def is_affirmative(text: str) -> bool:
     """Strict on purpose: when unsure, it is NOT a yes (the model will simply ask again)."""
-    if not text or "?" in text:
+    if not text or "?" in text or any(e in text for e in _THUMBS_DOWN):
         return False
-    cleaned = re.sub(r"[^\w\s']", " ", text.lower())
-    words = cleaned.split()
-    if not words or len(words) > _MAX_WORDS:
+    words = _words(text)
+    if not words:
+        return any(e in text for e in _THUMBS_UP)
+    if len(words) > _MAX_WORDS:
         return False
     if any(w in _BLOCKERS or any(ch.isdigit() for ch in w) for w in words):
         return False
@@ -58,6 +72,16 @@ def is_affirmative(text: str) -> bool:
     if not all(w in _YES for w in words):
         return False
     return any(w in _YES_ANCHORS for w in words)
+
+
+def is_refusal(text: str) -> bool:
+    """A plain "no": nothing to edit, the user just does not want the order placed."""
+    if "?" in text:
+        return False
+    words = _words(text)
+    if not words:
+        return any(e in text for e in _THUMBS_DOWN)
+    return all(w in _NO_WORDS for w in words) and any(w in _NO_ANCHORS for w in words)
 
 
 @dataclass
@@ -80,15 +104,21 @@ class GateState:
         return cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
 
 
-HIGH_VALUE_PROMPT = (
-    "This order comes to **₹{total}**, which is above the safety limit ({reasons}). "
-    "Reply **yes** once more if you really want me to place it, or tell me what to change."
+SECOND_CONFIRM_PROMPT = (
+    "Just to check: this order is **₹{total}**, which is {reasons}. "
+    "Reply **yes** once more and I will place it, or **no** to stop."
 )
+DECLINED_REPLY = (
+    "Okay, I have not placed the order. Your items are still in the cart. "
+    "Tell me what to remove, or use the − button in the cart."
+)
+_REASONS = {"OVER_BUDGET": "more than your budget", "HIGH_VALUE": "a high-value order"}
 
 
 def on_user_message(state: GateState, text: str, *, button_confirm: bool = False) -> str | None:
     """Advance the gate for a new user message. May return a fixed reply that ends the turn
-    (used for the second confirmation of high-value orders, which must not depend on the LLM)."""
+    (the second confirmation of over-budget/high-value orders and a "no" to either question,
+    neither of which may depend on the LLM)."""
     yes = button_confirm or is_affirmative(text)
 
     # Agreement to drop the current cart for another restaurant.
@@ -96,13 +126,18 @@ def on_user_message(state: GateState, text: str, *, button_confirm: bool = False
     if not yes:
         state.conflict_dish = None
 
+    asked = state.stage in {"AWAIT_CONFIRM", "AWAIT_ACK"} and state.requires_ack
+    if asked and is_refusal(text):
+        _reset_order_flow(state)
+        return DECLINED_REPLY
+
     if state.stage == "AWAIT_CONFIRM" and yes:
         if state.requires_ack:
             state.stage = "AWAIT_ACK"
-            reasons = (
-                " and ".join(r.replace("_", " ").lower() for r in state.ack_reasons) or "limit"
+            reasons = " and ".join(_REASONS.get(r, "over a limit") for r in state.ack_reasons)
+            return SECOND_CONFIRM_PROMPT.format(
+                total=state.total, reasons=reasons or "over a limit"
             )
-            return HIGH_VALUE_PROMPT.format(total=state.total, reasons=reasons)
         state.stage = "CLEARED"
     elif state.stage == "AWAIT_ACK" and yes:
         state.stage = "CLEARED"
@@ -180,6 +215,13 @@ def check_tool_call(
             )
         # The model can never self-acknowledge: only an explicit second yes sets this flag.
         args["acknowledge_warnings"] = bool(state.requires_ack and state.acked)
+    elif name == "preview_order" and state.stage == "CLEARED":
+        # A fresh preview would discard the yes and make the user confirm all over again.
+        return args, _refusal(
+            "ALREADY_CONFIRMED",
+            f"The user already said yes. Call place_order with "
+            f"confirmation_id={state.confirmation_id}.",
+        )
     elif name == "add_to_cart":
         wants_replace = bool(args.get("replace_cart"))
         if wants_replace and state.replace_ok_for != str(args.get("dish_id", "")).upper():
