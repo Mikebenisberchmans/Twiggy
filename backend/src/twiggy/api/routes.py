@@ -15,6 +15,8 @@ from twiggy.config import get_settings
 from twiggy.db import run_tx
 from twiggy.errors import NotFound
 from twiggy.schemas import (
+    Analytics,
+    AnalyticsPeriod,
     AuthOut,
     CartOut,
     DayType,
@@ -34,8 +36,8 @@ from twiggy.schemas import (
     SuggestionPanel,
 )
 from twiggy.security import create_token
+from twiggy.services import analytics, catalog, orders, suggestions, weather
 from twiggy.services import cart as cart_svc
-from twiggy.services import catalog, orders, suggestions, weather
 from twiggy.services import users as users_svc
 
 router = APIRouter(prefix="/api")
@@ -74,6 +76,12 @@ async def update_me(uid: UserId, body: ProfileUpdate) -> ProfileOut:
 async def my_favourites(uid: UserId) -> Favourites:
     """Learned from order history; see services/suggestions.py."""
     return await run_tx(lambda s: suggestions.favourites(s, uid))
+
+
+@router.get("/analytics", response_model=Analytics, tags=["analytics"])
+async def my_analytics(uid: UserId, period: AnalyticsPeriod = "month") -> Analytics:
+    """The caller's own spending and habits; see services/analytics.py."""
+    return await run_tx(lambda s: analytics.build(s, uid, period))
 
 
 _eval_limiter: SlidingWindowLimiter | None = None

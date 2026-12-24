@@ -3,6 +3,7 @@ import { api, tokenStore } from './api'
 import { AuthPage } from './components/AuthPage'
 import { CartPanel } from './components/CartPanel'
 import { ChatPanel } from './components/ChatPanel'
+import { Dashboard } from './components/Dashboard'
 import { OrdersPanel } from './components/OrdersPanel'
 import { ProfileDialog } from './components/ProfileDialog'
 import { SuggestionsPanel } from './components/SuggestionsPanel'
@@ -17,6 +18,7 @@ export default function App() {
   const [chatSession, setChatSession] = useState(() => localStorage.getItem('twiggy_session'))
   const [chatTurn, setChatTurn] = useState(0)
   const [panelAdds, setPanelAdds] = useState(0)
+  const [showDashboard, setShowDashboard] = useState(false)
 
   const onTurnDone = useCallback((sessionId: string | null) => {
     setChatSession(sessionId)
@@ -51,7 +53,10 @@ export default function App() {
   }, [refreshCart])
 
   useEffect(() => {
-    const onLogout = () => setProfile(null)
+    const onLogout = () => {
+      setProfile(null)
+      setShowDashboard(false)
+    }
     window.addEventListener('twiggy:logout', onLogout)
     return () => window.removeEventListener('twiggy:logout', onLogout)
   }, [])
@@ -75,6 +80,13 @@ export default function App() {
           <span className="logo">🌿</span> Twiggy <span className="muted">· Genie</span>
         </div>
         <div className="topbar-right">
+          <button
+            className={`chip ${showDashboard ? 'on' : ''}`}
+            aria-pressed={showDashboard}
+            onClick={() => setShowDashboard((v) => !v)}
+          >
+            Dashboard
+          </button>
           <button className="chip" onClick={() => setShowProfile(true)} title="Profile and diet">
             {profile.name || profile.email} · {profile.diet} · {profile.city}
             {profile.allergens.length > 0 && ` · no ${profile.allergens.join(', ')}`}
@@ -87,13 +99,26 @@ export default function App() {
               setProfile(null)
               setCart(null)
               setChatSession(null)
+              setShowDashboard(false)
             }}
           >
             Log out
           </button>
         </div>
       </header>
-      <main className="layout">
+      {showDashboard && (
+        <Dashboard
+          refreshKey={`${JSON.stringify(profile)}:${ordersVersion}`}
+          cartDishIds={new Set(cart?.items.map((i) => i.dish_id))}
+          onAdded={() => {
+            setPanelAdds((n) => n + 1) // any open order preview is now out of date
+            void refreshCart()
+          }}
+          onClose={() => setShowDashboard(false)}
+        />
+      )}
+      {/* Hidden, not removed: a reply that is still streaming must survive a visit to the dashboard. */}
+      <main className="layout" hidden={showDashboard}>
         <SuggestionsPanel
           sessionId={chatSession}
           turn={chatTurn}

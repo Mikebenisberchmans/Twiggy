@@ -132,3 +132,45 @@ export interface QuerySuggestions {
   picked: string[]
   groups: { label: string; total_matches: number; dishes: SuggestedDish[] }[]
 }
+
+export type Period = 'week' | 'month' | 'year' | 'overall'
+
+export interface RankedDish {
+  dish_id: string
+  name: string
+  restaurant_name: string
+  quantity: number
+  orders: number
+  price: number | null
+  unavailable_reason: string | null
+}
+
+export interface Analytics {
+  period: Period
+  start: string | null
+  has_orders: boolean
+  summary: {
+    spend: number
+    orders: number
+    average_order: number
+    portions: number
+    cancelled: number
+  }
+  previous: { spend: number; orders: number } | null
+  trend: { label: string; start: string; spend: number; orders: number }[]
+  restaurants: { restaurant_id: string; name: string; orders: number; spend: number }[]
+  cuisines: { name: string; orders: number; spend: number }[]
+  dishes: RankedDish[]
+  habits: {
+    meal_times: { window: string; label: string; orders: number }[]
+    weekday_orders: number
+    weekend_orders: number
+    veg_portions: number
+    egg_portions: number
+    nonveg_portions: number
+    average_spice: number | null
+  }
+  junk: { period_portions: number; usage: JunkUsage }
+  over_budget_orders: number
+  insights: string[]
+}

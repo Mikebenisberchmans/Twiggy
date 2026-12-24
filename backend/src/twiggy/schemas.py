@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -370,3 +370,89 @@ class OrderOut(BaseModel):
     timeline: list[OrderEventOut]
     cancellable: bool
     junk_count: int = 0
+
+
+# ------------------------------------------------------------------------------------ analytics
+AnalyticsPeriod = Literal["week", "month", "year", "overall"]
+
+
+class SpendSummary(BaseModel):
+    spend: int
+    orders: int
+
+
+class AnalyticsSummary(SpendSummary):
+    average_order: int
+    portions: int
+    cancelled: int
+
+
+class TrendPoint(BaseModel):
+    label: str
+    start: date
+    spend: int
+    orders: int
+
+
+class RankedPlace(BaseModel):
+    restaurant_id: str
+    name: str
+    orders: int
+    spend: int
+
+
+class RankedCuisine(BaseModel):
+    name: str
+    orders: int
+    spend: int
+
+
+class RankedDish(BaseModel):
+    """``dish_id`` is the portion size ordered most recently; ``price`` is today's."""
+
+    dish_id: str
+    name: str
+    restaurant_name: str
+    quantity: int
+    orders: int
+    price: int | None
+    unavailable_reason: str | None
+
+
+class MealTimeCount(BaseModel):
+    window: str
+    label: str
+    orders: int
+
+
+class AnalyticsHabits(BaseModel):
+    meal_times: list[MealTimeCount]
+    weekday_orders: int
+    weekend_orders: int
+    veg_portions: int
+    egg_portions: int
+    nonveg_portions: int
+    average_spice: float | None
+
+
+class AnalyticsJunk(BaseModel):
+    """``period_portions`` follows the filter; ``usage`` is always this week and month."""
+
+    period_portions: int
+    usage: JunkUsage
+
+
+class Analytics(BaseModel):
+    period: AnalyticsPeriod
+    start: date | None
+    has_orders: bool  # ever, whatever the period
+    summary: AnalyticsSummary
+    previous: SpendSummary | None  # same length of time into the previous period
+    trend: list[TrendPoint]
+    restaurants: list[RankedPlace]
+    cuisines: list[RankedCuisine]
+    dishes: list[RankedDish]
+    habits: AnalyticsHabits
+    junk: AnalyticsJunk
+    over_budget_orders: int
+    insights: list[str]

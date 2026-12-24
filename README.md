@@ -103,9 +103,21 @@ A separate LLM call classifies the message, and the server sends the reply above
 ```bash
 cd backend
 createdb twiggy_test            # any empty Postgres DB; override with TEST_DATABASE_URL
-uv run pytest -q                # 235 tests: unit, REST, MCP over the real HTTP/auth stack, agent, SSE
+uv run pytest -q                # 278 tests: unit, REST, MCP over the real HTTP/auth stack, agent, SSE
 make lint                       # ruff + mypy
 ```
+
+Frontend (components run in jsdom with a stubbed API):
+
+```bash
+cd frontend
+npm install && npm test
+```
+
+## Dashboard
+
+The **Dashboard** button in the web app shows your spending, favourites and habits by week, month, year or overall,
+with a **Reorder** button on your most ordered dishes. API: `GET /api/analytics?period=month`.
 
 ## Evals (M6)
 

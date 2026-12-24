@@ -91,6 +91,22 @@ removes what Genie picked. A turn such as "make it two" does not search, so the 
 restaurant's cart needs a click to agree. It changes the cart, so an earlier order preview becomes stale: the UI greys
 it out and `place_order` would refuse it (`CONFIRMATION_STALE`).
 
+## Dashboard
+
+`GET /api/analytics?period=week|month|year|overall` (`services/analytics.py`), shown by the web app's **Dashboard**
+button. REST only, no LLM, no MCP tool, no migration: it is computed from `orders` on each request.
+
+| Rule | Detail |
+|---|---|
+| Periods | Calendar week (from Monday), month and year in `LOCAL_UTC_OFFSET_MINUTES` time |
+| Comparison | The same elapsed length of the previous period; none for `overall` |
+| Spend | Order totals, cancelled orders excluded (they are counted as cancellations) |
+| Over budget | Read from the order's confirmation, so later budget changes do not rewrite history |
+| Junk | `junk.usage()` for this week and month; only dishes marked at preview are counted |
+| Reorder | Ordinary `POST /api/cart/items` with the most recently ordered portion size |
+
+All of a user's orders are read on each request. That is fine for personal histories; aggregate in SQL if they grow large.
+
 ## MCP tool groups
 
 Both groups are served by the one `/mcp` endpoint. Each tool carries its group as a FastMCP tag, so a client can filter.
