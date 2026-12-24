@@ -222,9 +222,12 @@ Policy: **act when it is cheap and reversible, ask when there is no sensible def
 
 * **DB**: `run_tx` retries whole transactions on serialization failures, deadlocks, dropped connections and pool
   timeouts, with exponential backoff and jitter. It never replays a commit whose outcome is unknown.
-* **LLM**: retries 408/409/425/429/5xx, timeouts and connection errors with exponential backoff + full jitter,
+* **LLM**: retries 408/409/425/429/5xx, timeouts and connection errors with exponential backoff + equal jitter,
   honouring `Retry-After`; empty completions are retried; a stream that already emitted text is not retried (no
   duplicate output). Provider extras on tool calls (Gemini 3 thought signatures, `extra_content`) are preserved verbatim.
+* **Second API key** (optional, `LLM_SECONDARY_API_KEY`): a 429 promotes the other key at once. It stays in use until it
+  is rate limited itself; if both are limited, the client waits for the first one to recover. Other errors stay on the
+  current key. A rejected secondary key hands back to the primary. The choice is per process and resets on restart.
 * **MCP calls from Genie**: read tools and idempotent writes are retried with backoff; `add_to_cart` is not (a replay could
   double-add).
 * **Simulator**: DB-backed schedule (`next_transition_at`), worker with backoff, `SKIP LOCKED` for multiple instances, and

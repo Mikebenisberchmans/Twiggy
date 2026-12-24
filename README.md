@@ -127,7 +127,8 @@ first live eval*). Re-run to get the full table, and paste `evals/results/latest
 
 Useful flags: `--ids 4 15 29` (re-run only some), `--concurrency N`, `--intent-timeout SECONDS`. Each finished intent is
 appended to `evals/results/run-*.jsonl`, so a crash never loses completed work. For steadier numbers set
-`LLM_TEMPERATURE=0`; if the model is overloaded set `LLM_FALLBACK_MODEL`; to cut latency try `LLM_REASONING_EFFORT=low`.
+`LLM_TEMPERATURE=0`; if the model is overloaded set `LLM_FALLBACK_MODEL`; if you hit rate limits, set
+`LLM_SECONDARY_API_KEY` to fail over to a second key on 429; to cut latency try `LLM_REASONING_EFFORT=low`.
 
 ## Deploying
 

@@ -6,7 +6,7 @@ import json
 import os
 
 os.environ["DATABASE_URL"] = os.environ.get(
-    "TEST_DATABASE_URL", "postgresql://twiggy:twiggy@localhost:5432/twiggy_test"
+    "TEST_DATABASE_URL", "postgresql://postgres:sahayanithya@localhost:5432/twiggy_test"
 )
 os.environ["SIM_ENABLED"] = "false"
 os.environ["JWT_SECRET"] = "test-secret-test-secret-test-secret-123"

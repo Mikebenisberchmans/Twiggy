@@ -76,6 +76,9 @@ class Settings(BaseSettings):
     llm_reasoning_effort: str | None = None
     # Used after repeated 429/5xx on the primary model.
     llm_fallback_model: str | None = None
+    # A second key, used when the first is rate limited (429). Model defaults to llm_model.
+    llm_secondary_api_key: str | None = None
+    llm_secondary_model: str | None = None
     # Per-million-token prices (USD) used only for the eval cost estimate.
     llm_input_price_per_mtok: float = 0.30
     llm_output_price_per_mtok: float = 2.50

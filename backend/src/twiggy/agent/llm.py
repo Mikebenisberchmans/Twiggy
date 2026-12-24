@@ -4,6 +4,8 @@ Resilience
 ----------
 * Retries 408/409/425/429/5xx, timeouts and connection errors with exponential backoff and full
   jitter, honouring ``Retry-After``.
+* With ``LLM_SECONDARY_API_KEY`` set, a 429 promotes the other key at once. The promoted key
+  stays in use until it is rate limited itself. See ``KeySlot``.
 * A retry is only attempted if nothing has been streamed to the caller yet; once text reached the
   user, a mid-stream failure surfaces as ``LLMError`` instead of duplicating output.
 * An empty completion (no text, no tool call) is treated as transient and retried.
@@ -18,6 +20,7 @@ import json
 import logging
 import random
 import re
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -106,9 +109,28 @@ def server_retry_delay(body: str) -> float | None:
 
 
 class _Retry(Exception):
-    def __init__(self, reason: str, retry_after: float | None = None) -> None:
+    def __init__(
+        self, reason: str, retry_after: float | None = None, status: int | None = None
+    ) -> None:
         super().__init__(reason)
         self.retry_after = retry_after
+        self.status = status
+
+
+class _KeyRejected(LLMError):
+    """The provider does not accept this API key."""
+
+
+# How long a rate-limited key is rested when the provider does not say.
+DEFAULT_KEY_COOLDOWN = 30.0
+
+
+@dataclass(slots=True)
+class KeySlot:
+    label: str  # for logs; the key itself is never logged
+    api_key: str
+    model: str
+    blocked_until: float = 0.0  # time.monotonic()
 
 
 def backoff_delay(
@@ -131,6 +153,18 @@ class OpenAICompatLLM:
         self._client = client or httpx.AsyncClient(
             timeout=httpx.Timeout(self.s.llm_timeout_seconds, connect=10.0)
         )
+        self._slots = [KeySlot("primary", self.s.llm_api_key, self.s.llm_model)]
+        if self.s.llm_secondary_api_key:
+            model = self.s.llm_secondary_model or self.s.llm_model
+            self._slots.append(KeySlot("secondary", self.s.llm_secondary_api_key, model))
+        # Shared by all requests in this process; starts at the primary again after a restart.
+        self._active = 0
+
+    def _promote(self, to: int, instead_of: int) -> None:
+        # A concurrent request may have switched already; do not flip it back.
+        if self._active == instead_of and to != instead_of:
+            self._active = to
+            log.warning("LLM: %s key is now in use", self._slots[to].label)
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -144,7 +178,12 @@ class OpenAICompatLLM:
         if not self.s.llm_api_key:
             raise LLMError("LLM_API_KEY is not configured")
         last: Exception | None = None
-        for attempt in range(self.s.llm_max_retries + 1):
+        attempt = 0  # retries spent
+        errors = 0  # failures that count towards the fallback model
+        switched = False  # one immediate key switch per call costs no retry
+        while attempt <= self.s.llm_max_retries:
+            current = self._active
+            slot = self._slots[current]
             streamed = False
 
             async def sink(t: str) -> None:
@@ -157,28 +196,56 @@ class OpenAICompatLLM:
                 # After repeated overload errors, switch to the fallback model if one is configured.
                 model = (
                     self.s.llm_fallback_model
-                    if (self.s.llm_fallback_model and attempt >= 2)
-                    else self.s.llm_model
+                    if (self.s.llm_fallback_model and errors >= 2)
+                    else slot.model
                 )
-                result = await self._once(messages, tools, sink, model)
+                result = await self._once(messages, tools, sink, model, slot.api_key)
                 if not result.content and not result.tool_calls:
                     raise _Retry("empty completion")
                 return result
+            except _KeyRejected:
+                if current == 0:
+                    raise
+                # A bad secondary key must not stay promoted.
+                log.error("LLM: the secondary key was rejected; returning to the primary")
+                slot.blocked_until = float("inf")
+                self._promote(0, current)
+                continue
             except _Retry as exc:
                 last = exc
                 if streamed:
                     raise LLMError("LLM stream interrupted after output started") from exc
                 delay = backoff_delay(attempt, exc.retry_after)
-                log.warning(
-                    "LLM retry %s/%s in %.1fs: %s", attempt + 1, self.s.llm_max_retries, delay, exc
-                )
-                await asyncio.sleep(delay)
+                if exc.status == 429 and len(self._slots) > 1:
+                    now = time.monotonic()
+                    slot.blocked_until = now + (exc.retry_after or DEFAULT_KEY_COOLDOWN)
+                    other = 1 - current
+                    if self._slots[other].blocked_until <= now:
+                        self._promote(other, current)
+                        if not switched:
+                            switched = True
+                            continue
+                        delay = backoff_delay(attempt)
+                    else:  # both are resting: wait for whichever is free first
+                        first = min((0, 1), key=lambda i: self._slots[i].blocked_until)
+                        self._promote(first, current)
+                        wait = self._slots[first].blocked_until - now
+                        delay = max(backoff_delay(attempt), min(wait, MAX_SERVER_DELAY))
+                else:
+                    errors += 1
+                reason = str(exc)
             except (httpx.TimeoutException, httpx.TransportError) as exc:
                 last = exc
                 if streamed:
                     raise LLMError("LLM stream interrupted after output started") from exc
+                errors += 1
                 delay = backoff_delay(attempt)
-                log.warning("LLM transport error, retry %s in %.1fs: %s", attempt + 1, delay, exc)
+                reason = f"transport error: {exc}"
+            attempt += 1
+            if attempt <= self.s.llm_max_retries:  # no pointless wait after the last try
+                log.warning(
+                    "LLM retry %s/%s in %.1fs: %s", attempt, self.s.llm_max_retries, delay, reason
+                )
                 await asyncio.sleep(delay)
         raise LLMError(f"LLM unavailable after {self.s.llm_max_retries + 1} attempts: {last}")
 
@@ -187,10 +254,11 @@ class OpenAICompatLLM:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
         sink: TextSink,
-        model: str | None = None,
+        model: str,
+        api_key: str,
     ) -> LLMResult:
         payload: dict[str, Any] = {
-            "model": model or self.s.llm_model,
+            "model": model,
             "messages": messages,
             "stream": True,
             "stream_options": {"include_usage": True},
@@ -202,7 +270,7 @@ class OpenAICompatLLM:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
         url = self.s.llm_base_url.rstrip("/") + "/chat/completions"
-        headers = {"Authorization": f"Bearer {self.s.llm_api_key}"}
+        headers = {"Authorization": f"Bearer {api_key}"}
 
         result = LLMResult(usage=Usage(llm_calls=1))
         calls: dict[int, dict[str, Any]] = {}
@@ -215,7 +283,14 @@ class OpenAICompatLLM:
                     ra = resp.headers.get("retry-after")
                     wait = float(ra) if ra and ra.replace(".", "").isdigit() else None
                     wait = wait if wait is not None else server_retry_delay(raw)
-                    raise _Retry(f"HTTP {resp.status_code}: {body[:200]}", wait)
+                    raise _Retry(f"HTTP {resp.status_code}: {body[:200]}", wait, resp.status_code)
+                # Gemini answers a mistyped key with 400 rather than 401.
+                if (
+                    resp.status_code in (401, 403)
+                    or "API_KEY_INVALID" in raw
+                    or "API key not valid" in raw
+                ):
+                    raise _KeyRejected(f"LLM HTTP {resp.status_code}: {body}")
                 raise LLMError(f"LLM HTTP {resp.status_code}: {body}")
             async for line in resp.aiter_lines():
                 if not line.startswith("data:"):
