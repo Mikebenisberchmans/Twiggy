@@ -49,12 +49,14 @@ export function ChatPanel({
   onTurnDone,
   onCartMayHaveChanged,
   onOrderPlaced,
+  onProfileMayHaveChanged,
 }: {
   /** Counts cart changes made outside the chat; any open preview is then out of date. */
   cartEdits: number
   onTurnDone: (sessionId: string | null) => void
   onCartMayHaveChanged: () => void
   onOrderPlaced: () => void
+  onProfileMayHaveChanged: () => void
 }) {
   const [items, setItems] = useState<ChatItem[]>([])
   const [input, setInput] = useState('')
@@ -125,6 +127,12 @@ export function ChatPanel({
             return next
           })
           if (CART_TOOLS.has(e.name as string)) onCartMayHaveChanged()
+          if (ok && e.name === 'update_preferences') {
+            // The server has dropped any open preview; grey it out here too.
+            setItems((prev) => prev.map((it) => (it.kind === 'preview' ? { ...it, resolved: true } : it)))
+            onProfileMayHaveChanged()
+            onCartMayHaveChanged()
+          }
           break
         }
         case 'order':
@@ -144,7 +152,7 @@ export function ChatPanel({
           break
       }
     },
-    [onCartMayHaveChanged, onOrderPlaced, onTurnDone],
+    [onCartMayHaveChanged, onOrderPlaced, onProfileMayHaveChanged, onTurnDone],
   )
 
   const send = useCallback(

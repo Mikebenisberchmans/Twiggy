@@ -7,9 +7,9 @@ import pytest
 from tests.conftest import DISHES, RESTAURANTS, find_dish, mcp_client
 from twiggy import guardrails as g
 from twiggy.guardrails import CANONICAL_ALLERGENS
+from twiggy.mcp.groups import FOOD_QUERY_TOOLS, USER_INFO_TOOLS
 
-TOOLS = {"search_restaurants", "get_menu", "add_to_cart", "view_cart", "preview_order",
-         "place_order", "track_order", "cancel_order"}  # fmt: skip
+TOOLS = FOOD_QUERY_TOOLS | USER_INFO_TOOLS
 INJECTED = ["R007", "R023", "R041", "R058", "R077", "R096", "R111", "R118"]
 BY_ID = {d["id"]: d for d in DISHES}
 
@@ -44,7 +44,7 @@ async def test_token_for_deleted_user_is_rejected(make_user):
             await c.list_tools()
 
 
-async def test_exposes_the_eight_typed_tools(make_user):
+async def test_exposes_the_typed_tools(make_user):
     u = await make_user()
     async with u.mcp() as c:
         tools = {t.name: t for t in await c.list_tools()}

@@ -31,6 +31,14 @@ export default function App() {
     }
   }, [])
 
+  const refreshProfile = useCallback(async () => {
+    try {
+      setProfile(await api<Profile>('/api/me'))
+    } catch {
+      /* the logout handler deals with 401 */
+    }
+  }, [])
+
   useEffect(() => {
     if (!tokenStore.get()) return
     api<Profile>('/api/me')
@@ -101,6 +109,7 @@ export default function App() {
           onTurnDone={onTurnDone}
           onCartMayHaveChanged={refreshCart}
           onOrderPlaced={() => setOrdersVersion((v) => v + 1)}
+          onProfileMayHaveChanged={refreshProfile}
         />
         <aside className="side">
           <CartPanel cart={cart} onChanged={refreshCart} />

@@ -65,6 +65,8 @@ async def preview_order(
     r = cart.restaurant
     if not r.is_open:
         raise GuardrailViolation(f"{r.name} is closed", code="RESTAURANT_CLOSED")
+    if reason := cart_svc.out_of_area(p, r):
+        raise GuardrailViolation(reason, code="OUT_OF_DELIVERY_AREA")
     violations = cart_svc.cart_violations(p, cart)
     if violations:
         raise GuardrailViolation(
@@ -188,6 +190,8 @@ async def place_order(
     # Re-run live checks: the world may have changed since the preview.
     if not cart.restaurant.is_open:
         raise GuardrailViolation(f"{cart.restaurant.name} is closed", code="RESTAURANT_CLOSED")
+    if reason := cart_svc.out_of_area(p, cart.restaurant):
+        raise GuardrailViolation(reason, code="OUT_OF_DELIVERY_AREA")
     violations = cart_svc.cart_violations(p, cart)
     if violations:
         raise GuardrailViolation(violations[0].message, code=violations[0].code)

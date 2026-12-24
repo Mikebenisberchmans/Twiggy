@@ -9,7 +9,7 @@ One FastAPI deployable serves three things over the same service layer:
 | Piece | Where | Notes |
 |---|---|---|
 | Commerce API | `/api/*` | auth, profile, search, menus, cart, orders, order-status simulator, SSE tracking |
-| **MCP server** | `/mcp` | FastMCP, Streamable HTTP, bearer token per user, 8 typed tools |
+| **MCP server** | `/mcp` | FastMCP, Streamable HTTP, bearer token per user, 10 typed tools in two groups |
 | Genie agent | `/api/chat` (SSE) | tool-calling loop that consumes the **same MCP tools** |
 | Web app | `frontend/` | React: streaming chat, visible tool calls, suggestions panel, live cart, live order tracking |
 
@@ -54,14 +54,27 @@ The endpoint is `https://YOUR_HOST/mcp` with header `Authorization: Bearer <toke
 * **Claude Desktop** (via the `mcp-remote` bridge, `claude_desktop_config.json`):
   `{"mcpServers":{"twiggy":{"command":"npx","args":["mcp-remote","https://YOUR_HOST/mcp","--header","Authorization: Bearer <token>"]}}}`
 
-Tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`,
-`cancel_order`. All have typed input **and output** schemas. Errors are tool errors whose text is
+Tools, tagged by group:
+
+* `food_query`: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`,
+  `track_order`, `cancel_order`
+* `user_info`: `get_preferences`, `update_preferences`
+
+All have typed input **and output** schemas. Errors are tool errors whose text is
 `{"error":{"code","message","details"}}`, so agents can branch on `code`.
+
+## Change your preferences by asking
+
+In Genie or any MCP client: "I'm vegetarian now", "add a peanut allergy", "set my budget to 400", "move me to Pune",
+"what are my allergies?". Safer changes save at once. Removing an allergy, loosening your diet, raising your budget or
+changing city needs your **yes** first. The delivery address can only be changed in the profile page. Genie enforces the
+question in code; an external MCP client is asked to, but the server cannot force it. See
+[ARCHITECTURE.md](ARCHITECTURE.md#changing-preferences-by-prompt).
 
 ## What Genie will answer
 
-Genie handles dining and food ordering: restaurants, dishes, cart, budget, delivery, orders, and diet or allergens for
-food you order. Greetings and follow-ups work too. General knowledge, coding, recipes, medical advice and similar get:
+Genie handles dining and food ordering: restaurants, dishes, cart, budget, delivery, orders, diet and allergens, and
+your saved settings. Greetings and follow-ups work too. General knowledge, coding, recipes, medical advice and similar get:
 
 > I am Twiggy, your personal AI-powered dining and food-ordering agent.
 
@@ -80,14 +93,16 @@ A separate LLM call classifies the message, and the server sends the reply above
   requires a **second explicit confirmation**. Genie enforces it with a deterministic gate; the model cannot set the flag itself.
 * **Injected restaurant text**: descriptions are cut at the first instruction-like sentence before leaving the service.
   And even unsanitised, no tool exists that changes the address or skips confirmation.
-* **Closed restaurants** cannot take orders; out-of-range ones (> 15 km) are refused; one restaurant per cart.
+* **Closed restaurants** cannot take orders; out-of-range ones (> 15 km) are refused at add, preview and place; one
+  restaurant per cart.
+* **Loosening a saved preference** in Genie needs a plain yes to a fixed question; the model cannot confirm it.
 
 ## Tests
 
 ```bash
 cd backend
 createdb twiggy_test            # any empty Postgres DB; override with TEST_DATABASE_URL
-uv run pytest -q                # 120 tests: unit, REST, MCP over the real HTTP/auth stack, agent, SSE
+uv run pytest -q                # 235 tests: unit, REST, MCP over the real HTTP/auth stack, agent, SSE
 make lint                       # ruff + mypy
 ```
 
@@ -127,9 +142,9 @@ appended to `evals/results/run-*.jsonl`, so a crash never loses completed work. 
 ```
 backend/src/twiggy/
   guardrails.py        pure safety rules (diet, allergens, untrusted-text sanitiser)
-  services/            users · catalog · cart · orders · suggestions (single source of business logic)
+  services/            users · preferences · catalog · cart · orders · suggestions · weather (business logic)
   api/                 REST + chat SSE (thin adapters)
-  mcp/server.py        FastMCP tools (thin adapters over services)
+  mcp/                 server · food_query_tools · user_info_tools (thin adapters over services) · groups
   agent/               llm client (retry/backoff) · toolbox (MCP client) · gate · scope guard · genie loop
   simulator.py         order lifecycle worker
 backend/migrations/    SQL schema   backend/data/  dataset   backend/evals/  eval harness

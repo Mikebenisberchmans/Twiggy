@@ -215,6 +215,26 @@ class Favourites(BaseModel):
     dishes: list[FavouriteDish] = Field(default_factory=list)
 
 
+class PreferencesOut(BaseModel):
+    name: str
+    diet: Diet
+    allergens: list[str]
+    city: str
+    budget: int
+    address: str = Field(description="Read only; change it in the profile page")
+    favourites: Favourites
+
+
+class PreferencesUpdateOut(BaseModel):
+    applied: list[str] = Field(description="Changes now saved")
+    pending: list[str] = Field(description="NOT saved: ask the user first")
+    pending_arguments: dict[str, object] | None = Field(
+        description="Send these with confirm_relaxation=true once the user agrees"
+    )
+    notes: list[str]
+    preferences: PreferencesOut
+
+
 class DayPreference(BaseModel):
     order_count: int
     top_cuisines: list[str]

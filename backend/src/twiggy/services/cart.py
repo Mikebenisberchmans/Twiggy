@@ -49,6 +49,15 @@ def cart_lines(c: LoadedCart) -> list[CartLine]:
     ]  # fmt: skip
 
 
+def out_of_area(p: Profile, r: Restaurant) -> str | None:
+    """Why ``r`` cannot deliver to this user, or None."""
+    dist = haversine_km(p.lat, p.lng, r.lat, r.lng)
+    limit = get_settings().delivery_radius_km
+    if dist <= limit:
+        return None
+    return f"{r.name} is {dist:.1f} km away; we deliver up to {limit:g} km"
+
+
 def cart_violations(p: Profile, c: LoadedCart) -> list[guardrails.Violation]:
     out: list[guardrails.Violation] = []
     for _ci, d in c.lines:
@@ -78,6 +87,8 @@ def render_cart(p: Profile, c: LoadedCart) -> CartOut:
         warnings.append(
             Warning_(code="RESTAURANT_CLOSED", message=f"{c.restaurant.name} is closed")
         )
+    if c.restaurant is not None and (reason := out_of_area(p, c.restaurant)):
+        warnings.append(Warning_(code="OUT_OF_DELIVERY_AREA", message=reason))
     if c.lines and total > p.budget:
         warnings.append(
             Warning_(
@@ -149,12 +160,8 @@ async def add_to_cart(
             f"{restaurant.name} is closed and cannot take orders", code="RESTAURANT_CLOSED",
             details={"restaurant_id": restaurant.id},
         )  # fmt: skip
-    dist = haversine_km(p.lat, p.lng, restaurant.lat, restaurant.lng)
-    if dist > s.delivery_radius_km:
-        raise GuardrailViolation(
-            f"{restaurant.name} is {dist:.1f} km away; we deliver up to {s.delivery_radius_km:g} km",
-            code="OUT_OF_DELIVERY_AREA",
-        )
+    if reason := out_of_area(p, restaurant):
+        raise GuardrailViolation(reason, code="OUT_OF_DELIVERY_AREA")
 
     violations = guardrails.dish_violations(p.diet, p.allergens, dish)
     if violations:

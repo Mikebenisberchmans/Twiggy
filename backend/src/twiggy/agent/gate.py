@@ -7,6 +7,9 @@ the human said yes to *this* preview in *this* turn:
                                  |                      (turn ends unused => back to AWAIT_CONFIRM)
                                  +--"yes" & high value/over budget--> AWAIT_ACK --"yes" again--> CLEARED(ack)
 
+Loosening a saved preference uses the same idea: the server reports it as pending, the loop asks
+a fixed question, and only a plain "yes" to that question sends ``confirm_relaxation=true``.
+
 Any cart change, a new preview, or a non-affirmative message invalidates earlier consent, so
 "yes" can never be re-used for a different cart. The MCP server independently re-checks all of
 this (confirmation id, staleness, acknowledgement); the gate is defence in depth that also stops
@@ -94,6 +97,10 @@ class GateState:
     acked: bool = False
     replace_ok_for: str | None = None  # dish id the user agreed to switch carts for
     conflict_dish: str | None = None
+    pending_prefs: dict[str, Any] | None = None  # asked about, not yet agreed
+    pending_changes: list[str] = field(default_factory=list)  # the same, in words
+    prefs_cleared: bool = False  # the user said yes in this turn
+    route: str = "both"  # tool groups of the last classified message
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -112,6 +119,11 @@ DECLINED_REPLY = (
     "Okay, I have not placed the order. Your items are still in the cart. "
     "Tell me what to remove, or use the − button in the cart."
 )
+PREFERENCE_PROMPT = (
+    "This loosens your saved settings: {changes}. Reply **yes** to confirm, or **no** to keep "
+    "them as they are."
+)
+PREFERENCE_DECLINED_REPLY = "Okay, I have left those settings as they were."
 _REASONS = {"OVER_BUDGET": "more than your budget", "HIGH_VALUE": "a high-value order"}
 
 
@@ -120,6 +132,17 @@ def on_user_message(state: GateState, text: str, *, button_confirm: bool = False
     (the second confirmation of over-budget/high-value orders and a "no" to either question,
     neither of which may depend on the LLM)."""
     yes = button_confirm or is_affirmative(text)
+
+    state.prefs_cleared = False
+    if state.pending_prefs is not None:
+        # The order button is consent to an order, never to a settings change.
+        if not button_confirm and is_affirmative(text):
+            state.prefs_cleared = True
+            state.replace_ok_for = state.conflict_dish = None
+            return None
+        clear_pending(state)
+        if not button_confirm and is_refusal(text):
+            return PREFERENCE_DECLINED_REPLY
 
     # Agreement to drop the current cart for another restaurant.
     state.replace_ok_for = state.conflict_dish if (yes and state.conflict_dish) else None
@@ -148,6 +171,12 @@ def on_user_message(state: GateState, text: str, *, button_confirm: bool = False
     return None
 
 
+def clear_pending(state: GateState) -> None:
+    state.pending_prefs = None
+    state.pending_changes = []
+    state.prefs_cleared = False
+
+
 def on_turn_end(state: GateState) -> None:
     """Consent is single-turn: an unused yes does not carry over."""
     if state.stage == "CLEARED":
@@ -166,6 +195,14 @@ def on_tool_result(
         state.requires_ack = bool(data.get("requires_acknowledgement"))
         state.ack_reasons = list(data.get("acknowledgement_reasons") or [])
         state.acked = False
+    elif name == "update_preferences" and ok:
+        # The preview, and any yes to it, belonged to the old settings.
+        if data.get("applied") or data.get("pending"):
+            _reset_order_flow(state)
+        clear_pending(state)
+        if data.get("pending"):
+            state.pending_prefs = dict(data.get("pending_arguments") or {})
+            state.pending_changes = list(data["pending"])
     elif name == "add_to_cart":
         if ok:
             _reset_order_flow(state)
@@ -199,7 +236,18 @@ def check_tool_call(
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Return (possibly rewritten args, refusal-or-None) for a model-proposed tool call."""
     args = dict(args)
-    if name == "place_order":
+    if state.pending_prefs is not None and not state.prefs_cleared:
+        return args, _refusal(
+            "AWAITING_PREFERENCE_CONFIRMATION",
+            "A settings change is waiting for the user's answer. Make no more tool calls.",
+        )
+    if name == "update_preferences":
+        # Like acknowledge_warnings, the model can never set this itself.
+        args["confirm_relaxation"] = state.prefs_cleared and args == {
+            **(state.pending_prefs or {}),
+            "confirm_relaxation": True,
+        }
+    elif name == "place_order":
         if state.stage != "CLEARED" or not state.confirmation_id:
             return args, _refusal(
                 "USER_CONFIRMATION_REQUIRED",

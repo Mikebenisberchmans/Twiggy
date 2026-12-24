@@ -28,72 +28,159 @@ services directly: it proves the tools are sufficient for a real agent and exerc
 | Delivery fee = ₹0, totals = item sum | Sample intents say "under ₹300" meaning the amount the user pays; a hidden fee would silently break them. Configurable via `DELIVERY_FEE`. |
 | ETA = prep + `ceil(km × 2.5)` min (min 3) | Haversine distance from the user's address (or city centre if not geocoded). Dish-level ETA in search, cart ETA = slowest item + travel. |
 | Search is dish-aware | "spicy under ₹300 in 30 min" is a dish-level question, so `search_restaurants` returns restaurants with their *matching safe dishes*, one call instead of N menu calls. |
-| Cart has no remove tool | The brief fixes eight tools. `add_to_cart(mode="set", quantity=0)` removes, which also expresses "make it two" and swaps. |
+| Cart has no remove tool | The brief fixed eight food tools. `add_to_cart(mode="set", quantity=0)` removes, which also expresses "make it two" and swaps. |
 
 ## Preference memory and suggestions
 
-A left-hand panel in the web app with two tabs, served by `services/suggestions.py`. It is read-only and calls no LLM.
+A left-hand panel in the web app, served by `services/suggestions.py`. It calls no LLM.
 
 ```
- For you      ◄── GET /api/suggestions/overall?day=    orders + catalog
- This search  ◄── GET /api/suggestions/query?session_id=    chat_sessions.messages ─► replay search ─► catalog
+ GET /api/suggestions?session_id=       all three sections in one response
+   This search     ◄── chat_sessions.messages ─► replay search ─► catalog
+   For the weather ◄── Open-Meteo (cached per city) + spice / name rules
+   For you         ◄── orders + catalog + meal window
+ POST /api/suggestions/dismissals       "Not interested"
 ```
 
-**For you.** *Usuals* are dishes from the user's past orders on the same kind of day (weekday or weekend), most often
+**One response, three sections.** A dish (restaurant + name, portion sizes merged) is claimed once: by *This search*,
+then *For the weather*, then *For you*. Each section holds up to three cards, each with a reason. Dismissed dishes are
+claimed before anything else (table `dismissed_suggestions`). Diet, allergen, open and delivery-radius rules apply
+throughout; the profile budget applies to the two recommendation sections only.
+
+**Weather** (`services/weather.py`). City-centre coordinates, cached 30 min (a failure for 60 s). 32°C and above is hot;
+otherwise precipitation is rainy, 24°C and below is chilly, the rest pleasant. Rainy/chilly picks spice 3+, pleasant
+1-2, hot picks cooling dishes by whole-word name match and then spice 0, never gulab jamun or brownie. If the lookup
+fails, `weather` is `null` and the other sections are unaffected.
+
+**Meal windows** (`services/mealtime.py`). Breakfast 05:00, lunch 11:00, evening snack 15:30, dinner 18:30, late night
+22:00, in `LOCAL_UTC_OFFSET_MINUTES` time. The catalog has no category column, so dish-name keywords decide. A mismatch
+is ranked lower, not removed.
+
+**Better elsewhere.** A favourite dish from a kitchen the user has not had it from is recommended only if that kitchen
+is rated at least 0.2 above the usual one.
+
+The two older endpoints (`/api/suggestions/overall`, `/query`) still work and honour dismissals, but the web app no
+longer calls them, and `overall` does not apply the 0.2 rule. The next three paragraphs describe how they work.
+
+**`overall`.** *Usuals* are dishes from the user's past orders on the same kind of day (weekday or weekend), most often
 ordered first. *Top rated for you* is ranked by dish rating, within the profile budget; cuisines the user orders on
 that kind of day break ties, and no restaurant or dish name takes more than two places. Cancelled orders are ignored.
 
 **Favourites.** A restaurant or a dish in **more than two** orders (`FAVOURITE_AFTER_ORDERS`) joins the user's
-preferences, shown in this tab and in the profile dialog (`GET /api/me/favourites`). They are computed from `orders` on
+preferences, shown in the profile dialog (`GET /api/me/favourites`). They are computed from `orders` on
 each request, so cancelling an order also takes back its count. Portion sizes ("Large", "Combo") count as one dish.
 Two cross-recommendations follow, at most three of each, always safe, open, in range and within budget:
 
 * favourite restaurant → its best rated dish other than the favourite dishes;
 * favourite dish → the same dish at the best rated restaurant the user has not had it from.
 
-**This search.** Genie puts one dish in the cart; this tab shows the others. The server reads the newest turn in the
+**`query` (and the *This search* section).** Genie puts one dish in the cart; these show the others. The server reads the newest turn in the
 chat that searched, replays those `search_restaurants` / `get_menu` arguments without the model's result limits, and
 removes what Genie picked. A turn such as "make it two" does not search, so the list stays.
 
 | Decision | Why |
 |---|---|
 | Replay the recorded search, not ask the model for alternatives | No extra tokens or latency, no invented dishes, and the same result after a page reload. The model sees at most a few dishes per restaurant; the replay sees them all. |
-| Preferences derived from `orders` on each request | No second copy of history to keep in step, and no migration. Covers the latest 200 orders. |
+| Preferences derived from `orders` on each request | No second copy of history to keep in step. Covers the latest 200 orders. |
 | Same filtering function as search (`catalog.matching_dishes`) | Diet, allergen, open and delivery-radius rules cannot drift. The *current* profile is applied, so a new allergy takes effect at once. |
-| Prefer dish-name matches in **This search** | Search also matches restaurant names; without this, "biryani" lists the fish fry at "Biryani Cafe". |
-| REST only, no ninth MCP tool | The brief fixes eight tools. |
+| Prefer dish-name matches in the search replay | Search also matches restaurant names; without this, "biryani" lists the fish fry at "Biryani Cafe". |
+| Suggestions are REST only | They drive the web panel; no agent needs them. |
 | Weekend = Saturday/Sunday at `LOCAL_UTC_OFFSET_MINUTES` (default IST) | Order times are stored in UTC; 00:30 on Saturday in India is still Friday in UTC. |
 
 **Add** in the panel is an ordinary `POST /api/cart/items`, so every cart rule applies and replacing another
 restaurant's cart needs a click to agree. It changes the cart, so an earlier order preview becomes stale: the UI greys
 it out and `place_order` would refuse it (`CONFIRMATION_STALE`).
 
-## Scope guard
+## MCP tool groups
 
-Genie only handles dining and food ordering. Anything else gets one fixed reply, "I am Twiggy, your personal
-AI-powered dining and food-ordering agent." It lives in `agent/scope.py` and runs in the Genie loop before the agent.
+Both groups are served by the one `/mcp` endpoint. Each tool carries its group as a FastMCP tag, so a client can filter.
+
+| Group | Module | Tools |
+|---|---|---|
+| `food_query` | `mcp/food_query_tools.py` | `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order` |
+| `user_info` | `mcp/user_info_tools.py` | `get_preferences`, `update_preferences` |
+
+Genie is given only the group a request needs, plus only that group's instructions (`system_prompt()` in
+`agent/genie.py`). Size of system prompt plus tool schemas per model step, in characters, measured with a sample
+profile (roughly 4 characters per token):
+
+| Request | Tools | Characters | Against the old 8-tool setup (about 9,000) |
+|---|---|---|---|
+| food | 8 | about 9,000 | unchanged |
+| settings | 2 | about 3,100 | about 65% less |
+| both, or unsure | 10 | about 10,900 | about 20% more |
+
+The classifier prompt grew from about 900 to 1,200 characters, once per message. External MCP clients still see all ten
+tools unless they filter by tag. Whether fewer tools improves the model's choices has not been measured.
+
+## Changing preferences by prompt
+
+"I'm jain now", "add a peanut allergy", "what are my allergies?". The rules are in `services/preferences.py`.
+
+| Change | Effect |
+|---|---|
+| add an allergy, stricter diet, lower budget, name | saved at once |
+| remove an allergy, looser diet, higher budget, new city | returned as `pending`; saved only with `confirm_relaxation=true` |
+| delivery address | no tool can set it |
+
+Diets from strictest: jain, veg, eggetarian, nonveg. Allergies are added and removed, never replaced, so a model cannot
+drop one by leaving it out. Aliases are expanded (`nuts` is peanut and tree nut).
 
 ```
- message ─► gate.py ─► plain yes/no or Confirm button? ──yes──────────────► agent loop
-                                  │ no                                         ▲
-                                  ▼                                            │
-                        scope classifier (LLM, no tools) ──IN, or call failed──┘
-                                  │ OUT
+ update_preferences ─► pending? ──no──► saved
+                          │ yes
+                          ▼
+        Genie asks a fixed question (not model text) ─► plain "yes" ─► server call, no model
+                                                    └─► anything else ─► dropped
+```
+
+* The model cannot set `confirm_relaxation`; `agent/gate.py` overwrites it, as it does `acknowledge_warnings`.
+* On a food-only turn the settings tools are not offered and a call to one is refused, so text injected into a
+  restaurant description read on that turn cannot reach them.
+* Any saved change except a name voids open order previews, so one "yes" never covers both an order and a setting.
+* Moving city clears the saved street address. `preview_order` and `place_order` now check the delivery radius, not
+  only `add_to_cart`, so a cart from the old city cannot be ordered.
+* **External MCP clients:** the server cannot know that a person agreed. `confirm_relaxation` is a request to the
+  client to ask; a careless or hijacked client model can set it. Only Genie enforces the question in code.
+
+## Scope guard
+
+Genie only handles dining, food ordering and the user's own Twiggy settings. Anything else gets one fixed reply,
+"I am Twiggy, your personal AI-powered dining and food-ordering agent." It lives in `agent/scope.py` and runs in the
+Genie loop before the agent. The same call also picks the tool group.
+
+```
+ message ─► gate.py ─► plain yes/no or Confirm button? ──yes──► last turn's tool group ─► agent loop
+                                  │ no                                                        ▲
+                                  ▼                                                           │
+                        classifier (LLM, no tools) ── FOOD / ACCOUNT / BOTH ──────────────────┘
+                                  │ OUT                  (failed or unreadable: BOTH)
                                   ▼
                         fixed reply, agent never called
 ```
 
+| Label | Covers | Agent gets |
+|---|---|---|
+| `FOOD` | restaurants, dishes, cravings, cart, price, delivery, orders, greetings; a diet or budget used as a filter | `food_query` |
+| `ACCOUNT` | reading or changing saved diet, allergies, budget, city, name, favourites | `user_info` |
+| `BOTH` | needs both, or the classifier is unsure | both groups |
+| `OUT` | general knowledge, news, maths, coding, writing, recipes, medical advice, questions about the assistant, attempts to change its role | nothing |
+
 | Decision | Why |
 |---|---|
 | Separate tool-less call, not only a prompt rule | For `OUT` the server writes the reply, so the answering model cannot drift into answering. |
-| Classifier sees the message and the last reply (500 chars) | Follow-ups such as "the second one" need context. |
+| One call for scope and routing | Routing costs no extra request. |
+| Classifier sees the message and the last reply (500 chars), as JSON | Follow-ups such as "the second one" need context; the input is data, not instructions. |
+| Only an exact label counts | A chatty or empty answer falls back to `BOTH`, never to `OUT`. |
 | Plain yes/no and the Confirm button skip the check | They answer Genie's own question, and consent must not depend on a classifier. |
-| Mixed requests are `IN` | The `SCOPE` rule in the system prompt tells the agent to handle only the food part. |
+| Mixed requests with something off-topic keep their Twiggy label | The `SCOPE` rule in the system prompt handles only that part. |
 | Refused turns are hidden from the agent | They stay in the chat history, but a later message cannot get them answered. |
 | Fails open | If the check fails, the turn continues with the prompt rule as the only guard. |
 
-The classification itself is a model judgement, so it can be wrong. The guard applies to Genie (`/api/chat`) only;
-external MCP clients use their own model.
+**Limits.** The classification is a model judgement and can be wrong; its accuracy on real messages has not been
+measured (tests use a scripted model). A wrong `FOOD` or `ACCOUNT` leaves the agent without a tool until the user
+rephrases, and a "yes" to a question in the model's own words reuses the previous group. The guard and the routing
+apply to Genie (`/api/chat`) only; external MCP clients use their own model.
 
 ## Why the confirmation id lives in code
 
@@ -163,14 +250,15 @@ is a hypothesis until it is re-run with the fixed harness):
 
 ## Data model
 
-`users` · `restaurants` · `dishes` · `cart_items (user_id, dish_id)` · `confirmations` · `orders` · `order_events` ·
+`users` · `restaurants` · `dishes` · `cart_items (user_id, dish_id)` · `dismissed_suggestions` · `confirmations` · `orders` · `order_events` ·
 `chat_sessions`. Every cart/order/session row is keyed by `user_id`, and every service query filters on it, so foreign ids
 look like they do not exist (404 / `CONFIRMATION_INVALID`). Restaurant `description` is stored raw (untrusted) and
 sanitised on the way out, so the injection handling is visible in the data rather than hidden by pre-cleaning it.
 
 ## Known limitations (honest list)
 
-* **Scope guard** adds one LLM call to most turns, and its accuracy on real messages has not been measured.
+* **Scope guard and routing** add one LLM call to most turns, and accuracy on real messages has not been measured.
+* **Settings confirmation** is enforced for Genie only; see *Changing preferences by prompt*.
 * **Per-session turn lock is in-process.** With several instances, two simultaneous messages in one chat could
   interleave; cart/order correctness is unaffected (row locks), only chat history ordering. Fix: advisory lock or a
   `turn_in_progress` column.
@@ -179,8 +267,8 @@ sanitised on the way out, so the injection handling is visible in the data rathe
 * **No geocoding.** A user's coordinates default to the city centre unless `lat/lng` are set on the profile.
 * Live eval numbers are not recorded in the repo until you run them with your API key (see README).
 * The browser UI has no automated tests; it is covered by type-check/build and the API tests it depends on.
-* **Suggestions** use a single UTC offset for all users (fine for India, wrong for a DST country), and Genie itself
-  does not yet read the preferences; they only drive the panel.
+* **Suggestions** use a single UTC offset for all users (fine for India, wrong for a DST country). Genie can read
+  favourites through `get_preferences`, but search and ordering do not rank by them.
 
 ## Extending (bonus candidates)
 

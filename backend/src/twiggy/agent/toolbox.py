@@ -25,7 +25,7 @@ log = logging.getLogger(__name__)
 # Safe to repeat after an ambiguous failure (reads, or protected by server-side idempotency).
 RETRY_SAFE = {
     "search_restaurants", "get_menu", "view_cart", "track_order",
-    "preview_order", "place_order", "cancel_order",
+    "preview_order", "place_order", "cancel_order", "get_preferences", "update_preferences",
 }  # fmt: skip
 
 
