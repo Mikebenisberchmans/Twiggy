@@ -15,6 +15,7 @@ from twiggy.errors import Conflict, GuardrailViolation, NotFound, ValidationFail
 from twiggy.geo import haversine_km, travel_minutes
 from twiggy.models import CartItem, Dish, Restaurant
 from twiggy.schemas import CartLine, CartOut, Warning_
+from twiggy.services import junk
 from twiggy.services.users import Profile, get_user, to_profile
 
 
@@ -115,7 +116,9 @@ def render_cart(p: Profile, c: LoadedCart) -> CartOut:
 async def view_cart(session: AsyncSession, user_id: uuid.UUID) -> CartOut:
     user = await get_user(session, user_id)
     p = to_profile(user)
-    return render_cart(p, await load_cart(session, user_id))
+    out = render_cart(p, await load_cart(session, user_id))
+    out.junk = await junk.usage(session, p)
+    return out
 
 
 async def add_to_cart(

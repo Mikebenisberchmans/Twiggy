@@ -1,5 +1,13 @@
 export type Diet = 'veg' | 'nonveg' | 'jain' | 'eggetarian'
 
+export interface JunkUsage {
+  this_order: number
+  week_used: number
+  week_limit: number | null
+  month_used: number
+  month_limit: number | null
+}
+
 export interface Profile {
   id: string
   email: string
@@ -9,6 +17,8 @@ export interface Profile {
   city: string
   address: string
   budget: number
+  junk_weekly_limit: number | null
+  junk_monthly_limit: number | null
 }
 
 export interface CartLine {
@@ -30,6 +40,7 @@ export interface Cart {
   total: number
   eta_minutes: number | null
   warnings: { code: string; message: string }[]
+  junk: JunkUsage | null
 }
 
 export interface Preview {
@@ -41,6 +52,8 @@ export interface Preview {
   delivery_address: string
   requires_acknowledgement: boolean
   acknowledgement_reasons: string[]
+  warnings: { code: string; message: string }[]
+  junk?: JunkUsage
   expires_in_seconds: number
 }
 

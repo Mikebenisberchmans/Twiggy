@@ -129,7 +129,7 @@ def test_latest_search_parsing():
         ("get_menu", {"restaurant_id": "R001"}, "{}"),
         ("search_restaurants", {"query": "x"}, '{"error":{"code":"BAD"}}'),
         ("add_to_cart", {"dish_id": "D0001"}, "{}"),
-        ("preview_order", {"max_total": 300}, "{}"),
+        ("preview_order", {"max_total": 300, "junk_dish_ids": []}, "{}"),
     ) + _turn("swap it", ("add_to_cart", {"dish_id": "D0001", "quantity": 0, "mode": "set"}, "{}"),
               ("add_to_cart", {"dish_id": "D0002"}, "{}"))  # fmt: skip
     found = latest_search(history)

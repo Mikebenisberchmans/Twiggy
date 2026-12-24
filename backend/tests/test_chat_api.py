@@ -25,7 +25,7 @@ async def chat(u, app, llm, message, session_id=None, action=None):
 async def test_chat_streams_events_persists_and_resumes(app, make_user):
     u = await make_user("nonveg", [], "Bengaluru", 100000)
     d = find_dish("Bengaluru", veg_type="nonveg")
-    llm = Scripted(call("add_to_cart", dish_id=d["id"]), call("preview_order"),
+    llm = Scripted(call("add_to_cart", dish_id=d["id"]), call("preview_order", junk_dish_ids=[]),
                    LLMResult(content="Here is your preview. Shall I place it?", usage=Usage(7, 3, 1)))  # fmt: skip
     ev = await chat(u, app, llm, "get me something")
     types = [e["type"] for e in ev]

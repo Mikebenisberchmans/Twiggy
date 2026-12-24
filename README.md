@@ -89,8 +89,9 @@ A separate LLM call classifies the message, and the server sends the reply above
 * **Confirmation**: `place_order` needs a server-side, single-use, expiring (5 min) `confirmation_id` from
   `preview_order`, bound to the user and the exact cart. Forged, foreign, expired, reused, superseded or stale
   (cart changed) ids are refused.
-* **Budget / high value**: `preview_order(max_total)` is a hard limit. A total above ₹2,000 or above the profile budget
-  requires a **second explicit confirmation**. Genie enforces it with a deterministic gate; the model cannot set the flag itself.
+* **Budget / high value / junk limits**: `preview_order(max_total)` is a hard limit. A total above ₹2,000, above the
+  profile budget, or over a weekly/monthly junk-food limit is warned about in the **one approval** the order needs
+  (MCP popup or chat yes). Genie enforces it with a deterministic gate; the model cannot set the flag itself.
 * **Injected restaurant text**: descriptions are cut at the first instruction-like sentence before leaving the service.
   And even unsanitised, no tool exists that changes the address or skips confirmation.
 * **Closed restaurants** cannot take orders; out-of-range ones (> 15 km) are refused at add, preview and place; one

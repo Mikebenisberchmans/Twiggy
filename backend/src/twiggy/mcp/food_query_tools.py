@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from fastmcp import FastMCP
+import mcp_types
+from fastmcp import Context, FastMCP
 from pydantic import Field
 
 from twiggy.db import run_tx
+from twiggy.mcp import approval
 from twiggy.mcp.common import current_uid, tool_errors
 from twiggy.mcp.groups import FOOD_QUERY
 from twiggy.schemas import CartOut, MenuOut, OrderOut, PreviewOut, SearchResult
@@ -101,13 +103,20 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(tags={FOOD_QUERY}, run_in_thread=False)
     @tool_errors
     async def preview_order(
+        ctx: Context,
+        junk_dish_ids: Annotated[list[str], Field(description="dish_id of EVERY cart dish that is junk food (fried snacks, fast food, sweets, desserts, sugary drinks, and the like); [] if none. Counted against the user's junk limits and saved.")],
         max_total: Annotated[int | None, Field(ge=1, description="Hard limit in rupees if the user stated one (e.g. 'under 300'); the preview fails if the total is higher")] = None,
     ) -> PreviewOut:  # fmt: skip
         """Validate the cart and return an order preview plus a single-use, expiring
-        confirmation_id. Show the preview to the user and wait for their explicit yes before
-        place_order. If requires_acknowledgement is true, ask a SECOND time and mention why."""
+        confirmation_id. Ask for approval exactly ONCE, as `approval` says: "popup" means call
+        place_order straight away (it shows the user the order and warnings); "chat" means show
+        the preview with every warning, wait for one explicit yes, then call place_order with
+        acknowledge_warnings=true if requires_acknowledgement. If there is a JUNK_ warning in
+        chat, you may suggest one healthier dish from the same restaurant in that same message."""
         uid = current_uid()
-        return await run_tx(lambda s: orders.preview_order(s, uid, max_total))
+        out = await run_tx(lambda s: orders.preview_order(s, uid, max_total, junk_dish_ids))
+        out.approval = "popup" if approval.supports_popup(ctx) else "chat"
+        return out
 
     @mcp.tool(
         tags={FOOD_QUERY},
@@ -116,12 +125,19 @@ def register(mcp: FastMCP) -> None:
     )
     @tool_errors
     async def place_order(
+        ctx: Context,
         confirmation_id: Annotated[str, Field(description="From preview_order for the CURRENT cart")],
-        acknowledge_warnings: Annotated[bool, Field(description="True only after the user explicitly re-confirmed a HIGH_VALUE/OVER_BUDGET order")] = False,
-    ) -> OrderOut:  # fmt: skip
+        acknowledge_warnings: Annotated[bool, Field(description="True when the user's one approval covered the preview warnings. Ignored when the popup is used.")] = False,
+    ) -> OrderOut | mcp_types.InputRequiredResult:  # fmt: skip
         """Place the order. Fails without a valid, unexpired, unused confirmation_id whose cart
-        has not changed since the preview. Never call this before the user said yes."""
+        has not changed since the preview. If preview_order said approval="chat", never call this
+        before the user said yes; if it said "popup", this call asks them."""
         uid = current_uid()
+        if approval.supports_popup(ctx):
+            question = await approval.ask_or_check(ctx, uid, confirmation_id)
+            if question is not None:
+                return question
+            acknowledge_warnings = True  # the popup listed them
         return await run_tx(
             lambda s: orders.place_order(s, uid, confirmation_id, acknowledge_warnings)
         )

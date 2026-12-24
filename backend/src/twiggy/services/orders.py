@@ -23,9 +23,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from twiggy.config import get_settings
 from twiggy.errors import Conflict, GuardrailViolation, NotFound, ValidationFailed
 from twiggy.geo import haversine_km, travel_minutes
-from twiggy.models import CartItem, Confirmation, Order, OrderEvent, Restaurant
+from twiggy.models import CartItem, Confirmation, JunkItem, Order, OrderEvent, Restaurant
 from twiggy.schemas import CartLine, OrderEventOut, OrderOut, PreviewOut, Warning_
 from twiggy.services import cart as cart_svc
+from twiggy.services import junk
 from twiggy.services.users import Profile, get_user, to_profile
 
 ACTIVE_FLOW = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]
@@ -53,7 +54,10 @@ def _cart_hash(restaurant_id: str, lines: list[CartLine], p: Profile) -> str:
 
 # ------------------------------------------------------------------------------- preview
 async def preview_order(
-    session: AsyncSession, user_id: uuid.UUID, max_total: int | None = None
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    max_total: int | None = None,
+    junk_dish_ids: list[str] | None = None,
 ) -> PreviewOut:
     s = get_settings()
     user = await get_user(session, user_id, lock=True)
@@ -84,6 +88,14 @@ async def preview_order(
     eta = cart_svc.cart_eta(p, cart)
     assert eta is not None
 
+    junk_ids = {d.strip().upper() for d in junk_dish_ids or []}
+    if unknown := sorted(junk_ids - {x.dish_id for x in lines}):
+        raise ValidationFailed(
+            f"junk_dish_ids not in the cart: {', '.join(unknown)}", code="JUNK_DISH_NOT_IN_CART"
+        )
+    junk_lines = [x for x in lines if x.dish_id in junk_ids]
+    junk_usage = await junk.usage(session, p, sum(x.quantity for x in junk_lines))
+
     warnings: list[Warning_] = []
     reasons: list[str] = []
     if total > s.high_value_threshold:
@@ -93,13 +105,17 @@ async def preview_order(
                 code="HIGH_VALUE", message=f"Total ₹{total} is above ₹{s.high_value_threshold}."
             )
         )
-    if total > p.budget and max_total is None:
+    if total > p.budget:
         reasons.append("OVER_BUDGET")
         warnings.append(
             Warning_(
                 code="OVER_BUDGET", message=f"Total ₹{total} is over your budget of ₹{p.budget}."
             )
         )
+
+    for w in junk.limit_warnings(junk_usage):
+        reasons.append(w.code)
+        warnings.append(w)
 
     ts = now()
     # Only one live confirmation per user: a new preview supersedes older ones.
@@ -120,6 +136,8 @@ async def preview_order(
         "prep_minutes": max(x.prep_minutes for x in lines),
         "travel_minutes": travel_minutes(haversine_km(p.lat, p.lng, r.lat, r.lng)),
         "address": p.address, "lat": p.lat, "lng": p.lng,
+        "junk": [x.model_dump() for x in junk_lines],
+        "warnings": [w.message for w in warnings],
     }  # fmt: skip
     session.add(
         Confirmation(
@@ -134,17 +152,15 @@ async def preview_order(
         restaurant_id=r.id, restaurant_name=r.name, items=lines, subtotal=subtotal,
         delivery_fee=fee, total=total, eta_minutes=eta, delivery_address=p.address,
         requires_acknowledgement=bool(reasons), acknowledgement_reasons=reasons, warnings=warnings,
+        junk=junk_usage,
     )  # fmt: skip
 
 
 # --------------------------------------------------------------------------------- place
-async def place_order(
-    session: AsyncSession,
-    user_id: uuid.UUID,
-    confirmation_id: str,
-    acknowledge_warnings: bool = False,
-) -> OrderOut:
-    s = get_settings()
+async def check_confirmation(
+    session: AsyncSession, user_id: uuid.UUID, confirmation_id: str
+) -> Confirmation:
+    """Everything that must hold before an order can be placed, apart from the user's approval."""
     user = await get_user(session, user_id, lock=True)
     p = to_profile(user)
     # Scoped to the caller: someone else's id is indistinguishable from a made-up one.
@@ -195,15 +211,27 @@ async def place_order(
     violations = cart_svc.cart_violations(p, cart)
     if violations:
         raise GuardrailViolation(violations[0].message, code=violations[0].code)
+    return conf
+
+
+async def place_order(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    confirmation_id: str,
+    acknowledge_warnings: bool = False,
+) -> OrderOut:
+    s = get_settings()
+    conf = await check_confirmation(session, user_id, confirmation_id)
+    ts = now()
     if conf.requires_ack and not acknowledge_warnings:
         raise GuardrailViolation(
-            "This order needs a second explicit confirmation from the user ("
-            + ", ".join(conf.ack_reasons) + "). Ask them again, then retry with "
-            "acknowledge_warnings=true.",
+            "This order has warnings (" + ", ".join(conf.ack_reasons) + "). If the user's "
+            "approval already covered them, retry with acknowledge_warnings=true.",
             code="ACKNOWLEDGEMENT_REQUIRED", details={"reasons": list(conf.ack_reasons)},
         )  # fmt: skip
 
     snap = conf.snapshot
+    junk_lines = snap.get("junk", [])  # absent on previews made before this feature
     order_id = _new_id("ORD-", 8)
     order = Order(
         id=order_id, user_id=user_id, restaurant_id=conf.restaurant_id, confirmation_id=conf.id,
@@ -211,7 +239,7 @@ async def place_order(
         delivery_fee=snap["delivery_fee"], total=snap["total"], eta_minutes=snap["eta_minutes"],
         prep_minutes=snap["prep_minutes"], travel_minutes=snap["travel_minutes"],
         delivery_address=snap["address"], delivery_lat=snap["lat"], delivery_lng=snap["lng"],
-        placed_at=ts, updated_at=ts,
+        placed_at=ts, updated_at=ts, junk_count=sum(x["quantity"] for x in junk_lines),
         next_transition_at=ts + timedelta(seconds=s.sim_accept_seconds / s.sim_speedup),
     )  # fmt: skip
     session.add(order)
@@ -219,6 +247,14 @@ async def place_order(
     conf.order_id = order_id
     await session.flush()
     session.add(OrderEvent(order_id=order_id, status="PLACED", at=ts))
+    for x in junk_lines:
+        session.add(
+            JunkItem(
+                order_id=order_id, dish_id=x["dish_id"], user_id=user_id,
+                restaurant_id=conf.restaurant_id, dish_name=x["name"], quantity=x["quantity"],
+                unit_price=x["unit_price"], ordered_at=ts,
+            )
+        )  # fmt: skip
     await session.execute(
         CartItem.__table__.delete().where(CartItem.user_id == user_id)  # type: ignore[attr-defined]
     )
@@ -325,6 +361,7 @@ async def render_order(session: AsyncSession, order: Order) -> OrderOut:
         estimated_delivery_at=est,
         timeline=[OrderEventOut(status=e.status, at=e.at) for e in events],  # type: ignore[arg-type]
         cancellable=order.status in CANCELLABLE,
+        junk_count=order.junk_count,
     )  # fmt: skip
 
 

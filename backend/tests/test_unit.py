@@ -153,20 +153,27 @@ def test_gate_consent_is_single_turn_and_cart_change_resets():
     assert refusal is not None
 
 
-def test_gate_high_value_needs_two_distinct_yeses_and_model_cannot_self_ack():
+def test_gate_one_yes_covers_the_warnings_and_model_cannot_self_ack():
     s = _awaiting(requires_ack=True)
-    reply = gate.on_user_message(s, "yes")
-    assert reply and "2500" in reply and s.stage == "AWAIT_ACK"
-    _, refusal = gate.check_tool_call(
+    args, refusal = gate.check_tool_call(
         s, "place_order", {"confirmation_id": "cnf_X", "acknowledge_warnings": True}
     )
-    assert refusal is not None  # first yes is not enough, model's own flag is ignored
-    gate.on_turn_end(s)
+    assert refusal is not None  # no yes yet, whatever the model claims
     assert gate.on_user_message(s, "yes") is None and s.stage == "CLEARED"
     args, refusal = gate.check_tool_call(
         s, "place_order", {"confirmation_id": "cnf_X", "acknowledge_warnings": False}
     )
     assert refusal is None and args["acknowledge_warnings"] is True
+
+
+def test_cart_conflict_moves_the_yes_away_from_the_old_order():
+    s = _awaiting()
+    gate.on_tool_result(
+        s, "add_to_cart", {"dish_id": "D0002"}, False,
+        {"error": {"code": "CART_RESTAURANT_CONFLICT"}},
+    )  # fmt: skip
+    gate.on_user_message(s, "yes")
+    assert s.stage == "NONE" and s.replace_ok_for == "D0002"
 
 
 def test_gate_replace_cart_requires_user_agreement():
@@ -239,13 +246,18 @@ def test_symbols_and_extras_are_not_consent(text):
     assert not gate.is_affirmative(text)
 
 
-@pytest.mark.parametrize("first_yes", [False, True])
-def test_no_stops_an_over_budget_order_at_either_question(first_yes):
+def test_no_stops_an_over_budget_order():
     s = _awaiting(requires_ack=True)
-    if first_yes:
-        gate.on_user_message(s, "yes")
     assert gate.on_user_message(s, "no") == gate.DECLINED_REPLY
     assert s.stage == "NONE" and s.confirmation_id is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["yes please place the order, thanks", "yes go ahead and order it for me", "ok place my order"],
+)
+def test_politely_worded_yes_is_consent(text):
+    assert gate.is_affirmative(text)
 
 
 def test_no_with_an_edit_goes_to_the_model():

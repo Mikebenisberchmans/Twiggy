@@ -22,7 +22,7 @@ from twiggy.geo import CITIES, canonical_city
 from twiggy.models import Confirmation, User
 from twiggy.schemas import PreferencesOut, PreferencesUpdateOut, ProfileUpdate
 from twiggy.services import cart as cart_svc
-from twiggy.services import suggestions
+from twiggy.services import junk, suggestions
 from twiggy.services import users as users_svc
 
 MAX_ALLERGENS = 20
@@ -38,12 +38,17 @@ class Change:
     budget: int | None = None
     city: str | None = None
     name: str | None = None
+    junk_weekly_limit: int | None = None
+    junk_monthly_limit: int | None = None
+    remove_junk_limits: list[str] = field(default_factory=list)  # "week", "month"
 
 
 async def _view(session: AsyncSession, user: User) -> PreferencesOut:
     return PreferencesOut(
         name=user.name, diet=user.diet, allergens=list(user.allergens or []), city=user.city,  # type: ignore[arg-type]
         budget=user.budget, address=user.address,
+        junk_weekly_limit=user.junk_weekly_limit, junk_monthly_limit=user.junk_monthly_limit,
+        junk=await junk.usage(session, users_svc.to_profile(user)),
         favourites=await suggestions.favourites(session, user.id),
     )  # fmt: skip
 
@@ -59,7 +64,12 @@ async def update(
     add = guardrails.normalize_allergens(change.add_allergens)
     remove = guardrails.normalize_allergens(change.remove_allergens)
     name = change.name.strip() if change.name else None
-    if not (add or remove or name or change.diet or change.budget or change.city):
+    new_limits = {"week": change.junk_weekly_limit, "month": change.junk_monthly_limit}
+    drop = sorted(set(change.remove_junk_limits))
+    if any(new_limits[x] is not None for x in drop):
+        raise ValidationFailed("Cannot both set and remove the same junk limit")
+    limits_given = bool(drop) or any(v is not None for v in new_limits.values())
+    if not (add or remove or name or change.diet or change.budget or change.city or limits_given):
         raise ValidationFailed("No preference to change was given", code="NOTHING_TO_CHANGE")
     if both := sorted(set(add) & set(remove)):
         raise ValidationFailed(f"Cannot both add and remove {', '.join(both)}")
@@ -111,6 +121,20 @@ async def update(
         else:
             safe["budget"] = change.budget
             applied.append(text)
+    for period, key in (("week", "junk_weekly_limit"), ("month", "junk_monthly_limit")):
+        old, new = getattr(user, key), new_limits[period]
+        label = f"{'weekly' if period == 'week' else 'monthly'} junk limit"
+        if period in drop and old is not None:
+            loose[key] = None
+            held.setdefault("remove_junk_limits", []).append(period)
+            pending.append(f"remove your {label} of {old}")
+        elif new is not None and new != old:
+            if old is not None and new > old:
+                loose[key] = held[key] = new
+                pending.append(f"raise your {label} from {old} to {new}")
+            else:
+                safe[key] = new
+                applied.append(f"set your {label} to {new}")
     if city and city != user.city:
         loose["city"] = held["city"] = city
         clears = " and clear your saved street address" if user.address else ""

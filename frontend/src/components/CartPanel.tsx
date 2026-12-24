@@ -10,6 +10,12 @@ export function CartPanel({ cart, onChanged }: { cart: Cart | null; onChanged: (
   return (
     <section className="card panel">
       <h3>🛒 Your cart</h3>
+      {cart?.junk && (cart.junk.week_limit != null || cart.junk.month_limit != null) && (
+        <div className="muted small">
+          Junk food: {cart.junk.week_used}/{cart.junk.week_limit ?? '∞'} this week · {cart.junk.month_used}/
+          {cart.junk.month_limit ?? '∞'} this month
+        </div>
+      )}
       {empty ? (
         <p className="muted">Empty. Ask Genie for something tasty.</p>
       ) : (

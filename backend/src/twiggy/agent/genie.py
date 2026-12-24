@@ -65,12 +65,14 @@ preview_order afterwards so you describe the real cart.
 - The user can also change the cart from the app's Suggestions panel, so call view_cart before \\
 editing it.
 - ALWAYS finish an order request with preview_order, then show the user a compact preview \
-(restaurant, items x qty, total in ₹, ETA in minutes) and ask "Shall I place this order?". \
-NEVER call place_order until the user has replied yes to that preview. If place_order is \
-refused with USER_CONFIRMATION_REQUIRED, just ask for the yes.
-- Never ask about the budget before preview_order: call it first. If it says \
-requires_acknowledgement, say the total is more than their budget (or is a high-value order) and \
-ask "Shall I place this order?". Do not ask for a second confirmation yourself; the system does.
+(restaurant, items x qty, total in ₹, ETA in minutes). Do NOT ask for the yes yourself and do \
+not repeat the warnings: the system adds both under your message. NEVER call place_order until \
+the user has replied yes.
+- In every preview_order call, list in junk_dish_ids each cart dish that is junk food (fried \
+snacks, fast food, sweets, desserts, sugary drinks and the like), or [] if none.
+- If the preview has a JUNK_ warning, you may call get_menu for the same restaurant and suggest \
+ONE healthier dish as a swap in the same message. Change the cart only if the user asks.
+- Never ask about the budget or junk limits before preview_order: call it first.
 - If a dish the user wants conflicts with their diet or allergens (ALLERGEN_CONFLICT / \
 DIET_CONFLICT, or it is simply not offered), do NOT add it and do not work around it. Say so \
 plainly and offer a safe alternative found via search_restaurants.
@@ -84,7 +86,8 @@ CONFLICT), explain and ask before using replace_cart.
     USER_INFO: """\
 SAVED PREFERENCES
 - When the user asks to change or remember a setting, call update_preferences with only that \\
-change. Allergies are added or removed one by one, never replaced.
+change. Allergies are added or removed one by one, never replaced. Junk limits are per week and \
+per month; use remove_junk_limits to make one unlimited.
 - A diet, allergy or budget meant for this order only is a search filter, not a saved change.
 - Report what `applied` and `notes` say. Anything in `pending` is NOT saved; the system asks the \\
 user about it.
@@ -121,10 +124,15 @@ def system_prompt(route: Route, profile: str) -> str:
 
 
 def profile_summary(p: dict[str, Any]) -> str:
+    def cap(v: int | None) -> str:
+        return "unlimited" if v is None else str(v)
+
     allergens = ", ".join(p.get("allergens") or []) or "none"
     return (
         f"diet={p.get('diet')}; allergens={allergens}; city={p.get('city')}; "
-        f"default budget=₹{p.get('budget')}; address={p.get('address') or 'city centre'}"
+        f"default budget=₹{p.get('budget')}; address={p.get('address') or 'city centre'}; "
+        f"junk limit per week={cap(p.get('junk_weekly_limit'))}, "
+        f"per month={cap(p.get('junk_monthly_limit'))}"
     )
 
 
@@ -186,12 +194,11 @@ class Genie:
         history.append({"role": "user", "content": user_text})
         fixed = gate.on_user_message(state, user_text, button_confirm=button_confirm)
         result = TurnResult(reply="")
-        if fixed is not None:  # deterministic second-confirmation prompt, no LLM involved
+        if fixed is not None:  # deterministic reply, no LLM involved
             history.append({"role": "assistant", "content": fixed})
             await out({"type": "text", "delta": fixed})
             result.reply = fixed
             gate.on_turn_end(state)
-            # keep AWAIT_ACK across the turn boundary (on_turn_end only touches CLEARED)
             return result
 
         seen_calls: dict[str, int] = {}
@@ -199,8 +206,8 @@ class Genie:
             await self._apply_preferences(state, history, result, seen_calls, out)
             gate.on_turn_end(state)
             return result
-        if state.stage == "CLEARED" and state.acked:
-            # Two explicit yeses: nothing is left to decide, so do not leave it to the model.
+        if state.stage == "CLEARED" and state.direct:
+            # A yes to our own question: nothing is left to decide, so do not ask the model.
             await self._place_confirmed(state, history, result, seen_calls, out)
             gate.on_turn_end(state)
             return result
@@ -243,7 +250,7 @@ class Genie:
                         f"now with confirmation_id={state.confirmation_id}, then report the order id, "
                         "total and ETA."
                     )
-                elif state.stage in {"AWAIT_CONFIRM", "AWAIT_ACK"}:
+                elif state.stage == "AWAIT_CONFIRM":
                     content += (
                         "\nSTATE: a preview is awaiting the user's yes. If they changed anything, "
                         "update the cart and call preview_order again."
@@ -313,8 +320,28 @@ class Genie:
             history.append({"role": "assistant", "content": result.reply})
             await out({"type": "text", "delta": result.reply})
         finally:
+            await self._ask_for_approval(state, history, result, out)
             gate.on_turn_end(state)
         return result
+
+    async def _ask_for_approval(
+        self, state: GateState, history: list[dict[str, Any]], result: TurnResult, out: Emit
+    ) -> None:
+        """End a turn that leaves an order waiting with the one fixed question about it."""
+        previewed = any(c["name"] == "preview_order" and c["ok"] for c in result.tool_calls)
+        # CLEARED here: the user said yes to something else and the model did not place it.
+        unused_yes = state.stage == "CLEARED"
+        if not unused_yes and not (previewed and state.stage == "AWAIT_CONFIRM"):
+            return
+        text = gate.order_question(state, with_warnings=previewed)
+        state.asked = True
+        last = history[-1]
+        if last.get("role") == "assistant" and not last.get("tool_calls"):
+            last["content"] = f"{last.get('content') or ''}\n\n{text}".strip()  # one reply, not two
+        else:
+            history.append({"role": "assistant", "content": text})
+        result.reply = f"{result.reply}\n\n{text}" if result.reply else text
+        await out({"type": "text", "delta": f"\n\n{text}"})
 
     async def _place_confirmed(
         self,
@@ -338,8 +365,9 @@ class Genie:
                 f"arriving in about {order['eta_minutes']} minutes."
             )
         else:
+            why = next((c["message"] for c in result.tool_calls[::-1] if c.get("message")), "")
             result.reply = (
-                "I couldn't place the order. Your cart is safe; "
+                f"I couldn't place the order. {why} Your cart is safe; "
                 "ask me to check out again for a fresh preview."
             )
         history.append({"role": "assistant", "content": result.reply})
@@ -428,9 +456,19 @@ class Genie:
                 profile.update(
                     {
                         k: data["preferences"][k]
-                        for k in ("diet", "allergens", "city", "budget", "address")
+                        for k in (
+                            "diet",
+                            "allergens",
+                            "city",
+                            "budget",
+                            "address",
+                            "junk_weekly_limit",
+                            "junk_monthly_limit",
+                        )
                     }
                 )
+        if not ok and tc.name == "place_order":
+            record["message"] = (data.get("error") or {}).get("message", "")
         result.tool_calls.append(record)
         await out({"type": "tool_result", "id": tc.id, "name": tc.name, "ok": ok, "data": data})
         if ok and tc.name == "place_order":

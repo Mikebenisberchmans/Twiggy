@@ -26,7 +26,8 @@ def register(mcp: FastMCP) -> None:
     )
     @tool_errors
     async def get_preferences() -> PreferencesOut:
-        """The user's saved diet, allergies, budget, city, name and favourites."""
+        """The user's saved diet, allergies, budget, junk-food limits and usage, city, name and
+        favourites."""
         uid = current_uid()
         return await run_tx(lambda s: preferences.get(s, uid))
 
@@ -43,14 +44,18 @@ def register(mcp: FastMCP) -> None:
         budget: Annotated[int | None, Field(ge=50, le=100_000, description="Default budget per order, rupees")] = None,
         city: Annotated[str | None, Field(description=f"One of {', '.join(CITIES)}")] = None,
         name: Annotated[str | None, Field(min_length=1, max_length=100)] = None,
+        junk_weekly_limit: Annotated[int | None, Field(ge=0, le=500, description="Junk-food portions allowed per week (Monday to Sunday)")] = None,
+        junk_monthly_limit: Annotated[int | None, Field(ge=0, le=500, description="Junk-food portions allowed per calendar month")] = None,
+        remove_junk_limits: Annotated[list[Literal["week", "month"]] | None, Field(description="Limits to remove, making them unlimited")] = None,
         confirm_relaxation: Annotated[bool, Field(description="True only after the user explicitly agreed to the pending changes")] = False,
     ) -> PreferencesUpdateOut:  # fmt: skip
         """Change saved preferences. Send only what the user asked to change. Safer changes apply at
-        once; removing an allergen, loosening the diet, raising the budget or changing city is
-        returned as `pending` until confirmed."""
+        once; removing an allergen, loosening the diet, raising the budget, raising or removing a junk
+        limit, or changing city is returned as `pending` until confirmed."""
         uid = current_uid()
         change = preferences.Change(
             diet=diet, add_allergens=add_allergens or [], remove_allergens=remove_allergens or [],
-            budget=budget, city=city, name=name,
+            budget=budget, city=city, name=name, junk_weekly_limit=junk_weekly_limit,
+            junk_monthly_limit=junk_monthly_limit, remove_junk_limits=list(remove_junk_limits or []),
         )  # fmt: skip
         return await run_tx(lambda s: preferences.update(s, uid, change, confirm_relaxation))

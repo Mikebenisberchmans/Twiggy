@@ -31,6 +31,8 @@ class Profile:
     lat: float
     lng: float
     budget: int
+    junk_weekly_limit: int | None = None
+    junk_monthly_limit: int | None = None
 
 
 def to_profile(u: User) -> Profile:
@@ -44,6 +46,8 @@ def to_profile(u: User) -> Profile:
         lat=u.lat if u.lat is not None and u.lng is not None else c_lat,
         lng=u.lng if u.lat is not None and u.lng is not None else c_lng,
         budget=u.budget,
+        junk_weekly_limit=u.junk_weekly_limit,
+        junk_monthly_limit=u.junk_monthly_limit,
     )
 
 
@@ -59,6 +63,8 @@ def profile_out(u: User) -> ProfileOut:
         lat=u.lat,
         lng=u.lng,
         budget=u.budget,
+        junk_weekly_limit=u.junk_weekly_limit,
+        junk_monthly_limit=u.junk_monthly_limit,
     )
 
 

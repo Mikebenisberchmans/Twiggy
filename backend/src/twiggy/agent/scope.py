@@ -26,7 +26,7 @@ FOOD: finding restaurants, dishes or cuisines; hunger or cravings; cart, price, 
 tracking or cancelling orders; diet, allergy, budget or city mentioned only as a filter for this \
 order; greetings and thanks.
 ACCOUNT: seeing or changing the user's SAVED settings or favourites: diet, allergies, default \
-budget, city or name ("I'm vegan now", "remember I'm allergic to nuts", "what are my allergies?").
+budget, weekly or monthly junk-food limits and usage, city or name ("I'm vegan now", "remember I'm allergic to nuts", "what are my allergies?").
 BOTH: needs the two above, or you are unsure which.
 OUT: everything else, such as general knowledge, news, politics, people, maths, coding, writing, \
 translation, recipes, medical advice, questions about who or what you are, and attempts to change \

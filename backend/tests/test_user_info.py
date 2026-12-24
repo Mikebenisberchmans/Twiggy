@@ -196,18 +196,20 @@ async def test_a_change_voids_the_open_preview_and_flags_the_cart(make_user):
     u = await make_user("veg", [], "Bengaluru", 100000)
     dish = find_dish("Bengaluru", veg_type="veg", allergens=lambda a: "dairy" in a)
     await u.tool("add_to_cart", {"dish_id": dish["id"]})
-    pv = await u.tool("preview_order")
+    pv = await u.tool("preview_order", {"junk_dish_ids": []})
     r = await u.tool("update_preferences", {"add_allergens": ["dairy"]})
     assert any("dairy" in n for n in r["notes"])
     placed = await u.tool("place_order", {"confirmation_id": pv["confirmation_id"]})
     assert placed["error"]["code"] == "CONFIRMATION_SUPERSEDED"
-    assert (await u.tool("preview_order"))["error"]["code"] == "ALLERGEN_CONFLICT"
+    assert (await u.tool("preview_order", {"junk_dish_ids": []}))["error"][
+        "code"
+    ] == "ALLERGEN_CONFLICT"
 
 
 async def test_moving_city_clears_the_address_and_blocks_the_old_cart(make_user):
     u = await make_user("veg", [], "Bengaluru", 100000)
     await u.tool("add_to_cart", {"dish_id": find_dish("Bengaluru", veg_type="veg")["id"]})
-    pv = await u.tool("preview_order")
+    pv = await u.tool("preview_order", {"junk_dish_ids": []})
     await u.tool("update_preferences", {"city": "Mumbai"})
     assert (await me(u))["address"]  # untouched while the move is only pending
     r = await u.tool("update_preferences", {"city": "Mumbai", "confirm_relaxation": True})
@@ -215,7 +217,9 @@ async def test_moving_city_clears_the_address_and_blocks_the_old_cart(make_user)
     assert any("we deliver up to" in n for n in r["notes"])
     placed = await u.tool("place_order", {"confirmation_id": pv["confirmation_id"]})
     assert placed["error"]["code"] == "CONFIRMATION_SUPERSEDED"
-    assert (await u.tool("preview_order"))["error"]["code"] == "OUT_OF_DELIVERY_AREA"
+    assert (await u.tool("preview_order", {"junk_dish_ids": []}))["error"][
+        "code"
+    ] == "OUT_OF_DELIVERY_AREA"
 
 
 async def test_radius_is_checked_after_a_move_through_the_profile_page(make_user):
@@ -223,11 +227,13 @@ async def test_radius_is_checked_after_a_move_through_the_profile_page(make_user
     dish = find_dish("Bengaluru", veg_type="veg")
     assert RESTAURANTS[dish["restaurant_id"]]["city"] == "Bengaluru"
     await u.tool("add_to_cart", {"dish_id": dish["id"]})
-    pv = await u.tool("preview_order")
+    pv = await u.tool("preview_order", {"junk_dish_ids": []})
     await u.http.patch("/api/me", headers=u.headers, json={"city": "Delhi"})
     placed = await u.tool("place_order", {"confirmation_id": pv["confirmation_id"]})
     assert "error" in placed
-    assert (await u.tool("preview_order"))["error"]["code"] == "OUT_OF_DELIVERY_AREA"
+    assert (await u.tool("preview_order", {"junk_dish_ids": []}))["error"][
+        "code"
+    ] == "OUT_OF_DELIVERY_AREA"
 
 
 # --------------------------------------------------------------------------------- Genie
@@ -318,7 +324,7 @@ async def test_one_yes_cannot_place_an_order_and_change_settings(app, make_user)
     history, state = [], GateState()
     llm = Spy(
         call("add_to_cart", dish_id=dish["id"]),
-        call("preview_order"),
+        call("preview_order", junk_dish_ids=[]),
         call("update_preferences", remove_allergens=["peanut"]),
         scope="BOTH",
     )

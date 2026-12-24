@@ -3,9 +3,12 @@
 The model may *propose* anything, but ``place_order`` is executed only if this state machine says
 the human said yes to *this* preview in *this* turn:
 
-    NONE --preview_order--> AWAIT_CONFIRM --"yes"--> CLEARED --place_order--> NONE
-                                 |                      (turn ends unused => back to AWAIT_CONFIRM)
-                                 +--"yes" & high value/over budget--> AWAIT_ACK --"yes" again--> CLEARED(ack)
+    NONE --preview_order--> AWAIT_CONFIRM --one "yes"--> CLEARED --place_order--> NONE
+                                 ^                       |
+                                 +---- turn ends unused -+
+
+That one yes covers every warning on the preview (budget, high value, junk limit). The loop adds
+the warnings and the question itself, and a yes that answers it places the order with no model.
 
 Loosening a saved preference uses the same idea: the server reports it as pending, the loop asks
 a fixed question, and only a plain "yes" to that question sends ``confirm_relaxation=true``.
@@ -27,6 +30,7 @@ _YES = {
     "confirmed", "go", "ahead", "proceed", "place", "it", "order", "do", "done", "please", "pls",
     "good", "great", "fine", "perfect", "correct", "right", "absolutely", "definitely", "looks",
     "that", "thats", "that's", "works", "i", "checkout", "the", "sounds", "haan", "han", "ha", "haa", "kar", "karo", "theek", "thik", "hai", "bilkul", "ji", "now", "go-ahead", "lets", "let's",
+    "thanks", "thank", "you", "my", "for", "me",
 }  # fmt: skip
 _YES_ANCHORS = {
     "yes", "y", "yep", "yup", "yeah", "yea", "ya", "yess", "sure", "ok", "okay", "confirm",
@@ -89,12 +93,16 @@ def is_refusal(text: str) -> bool:
 
 @dataclass
 class GateState:
-    stage: str = "NONE"  # NONE | AWAIT_CONFIRM | AWAIT_ACK | CLEARED
+    stage: str = "NONE"  # NONE | AWAIT_CONFIRM | CLEARED
     confirmation_id: str | None = None
     total: int | None = None
     requires_ack: bool = False
     ack_reasons: list[str] = field(default_factory=list)
     acked: bool = False
+    asked: bool = False  # our fixed "place this order?" was the last thing said
+    direct: bool = False  # this turn's yes answered it, so no model is needed
+    warnings: list[str] = field(default_factory=list)
+    junk_warning: bool = False
     replace_ok_for: str | None = None  # dish id the user agreed to switch carts for
     conflict_dish: str | None = None
     pending_prefs: dict[str, Any] | None = None  # asked about, not yet agreed
@@ -111,10 +119,6 @@ class GateState:
         return cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
 
 
-SECOND_CONFIRM_PROMPT = (
-    "Just to check: this order is **₹{total}**, which is {reasons}. "
-    "Reply **yes** once more and I will place it, or **no** to stop."
-)
 DECLINED_REPLY = (
     "Okay, I have not placed the order. Your items are still in the cart. "
     "Tell me what to remove, or use the − button in the cart."
@@ -124,14 +128,23 @@ PREFERENCE_PROMPT = (
     "them as they are."
 )
 PREFERENCE_DECLINED_REPLY = "Okay, I have left those settings as they were."
-_REASONS = {"OVER_BUDGET": "more than your budget", "HIGH_VALUE": "a high-value order"}
+
+
+def order_question(state: GateState, *, with_warnings: bool) -> str:
+    """The one approval Genie asks for. Fixed text, so warnings cannot be left out."""
+    lines = [f"⚠ {w}" for w in state.warnings] if with_warnings else []
+    other = ", tell me what to swap," if with_warnings and state.junk_warning else ""
+    lines.append(f"Reply **yes** to place this order (₹{state.total}){other} or **no** to stop.")
+    return "\n".join(lines)
 
 
 def on_user_message(state: GateState, text: str, *, button_confirm: bool = False) -> str | None:
     """Advance the gate for a new user message. May return a fixed reply that ends the turn
-    (the second confirmation of over-budget/high-value orders and a "no" to either question,
-    neither of which may depend on the LLM)."""
+    (a "no" to the order or settings question, which must not depend on the LLM)."""
     yes = button_confirm or is_affirmative(text)
+    asked, state.asked, state.direct = state.asked, False, False
+    if state.stage == "AWAIT_ACK":  # saved by the earlier two-step flow
+        state.stage = "AWAIT_CONFIRM"
 
     state.prefs_cleared = False
     if state.pending_prefs is not None:
@@ -149,25 +162,14 @@ def on_user_message(state: GateState, text: str, *, button_confirm: bool = False
     if not yes:
         state.conflict_dish = None
 
-    asked = state.stage in {"AWAIT_CONFIRM", "AWAIT_ACK"} and state.requires_ack
-    if asked and is_refusal(text):
-        _reset_order_flow(state)
-        return DECLINED_REPLY
-
-    if state.stage == "AWAIT_CONFIRM" and yes:
-        if state.requires_ack:
-            state.stage = "AWAIT_ACK"
-            reasons = " and ".join(_REASONS.get(r, "over a limit") for r in state.ack_reasons)
-            return SECOND_CONFIRM_PROMPT.format(
-                total=state.total, reasons=reasons or "over a limit"
-            )
-        state.stage = "CLEARED"
-    elif state.stage == "AWAIT_ACK" and yes:
-        state.stage = "CLEARED"
-        state.acked = True
-    elif state.stage in {"AWAIT_ACK", "CLEARED"}:
-        state.stage = "AWAIT_CONFIRM"  # anything but a clear yes withdraws consent
-        state.acked = False
+    if state.stage == "AWAIT_CONFIRM":
+        if (asked or state.requires_ack) and is_refusal(text):
+            _reset_order_flow(state)
+            return DECLINED_REPLY
+        if yes:
+            state.stage = "CLEARED"
+            state.acked = True
+            state.direct = asked or button_confirm
     return None
 
 
@@ -194,6 +196,8 @@ def on_tool_result(
         state.total = data.get("total")
         state.requires_ack = bool(data.get("requires_acknowledgement"))
         state.ack_reasons = list(data.get("acknowledgement_reasons") or [])
+        state.warnings = [w["message"] for w in data.get("warnings") or []]
+        state.junk_warning = any(r.startswith("JUNK_") for r in state.ack_reasons)
         state.acked = False
     elif name == "update_preferences" and ok:
         # The preview, and any yes to it, belonged to the old settings.
@@ -209,6 +213,7 @@ def on_tool_result(
             state.conflict_dish = None
         elif (data.get("error") or {}).get("code") == "CART_RESTAURANT_CONFLICT":
             state.conflict_dish = str(args.get("dish_id", "")).upper() or None
+            _reset_order_flow(state)  # a "yes" now answers the cart question, not the order
     elif (name == "place_order" and ok) or (
         name == "place_order"
         and (data.get("error") or {}).get("code")
@@ -229,6 +234,9 @@ def _reset_order_flow(state: GateState) -> None:
     state.requires_ack = False
     state.ack_reasons = []
     state.acked = False
+    state.asked = state.direct = False
+    state.warnings = []
+    state.junk_warning = False
 
 
 def check_tool_call(
@@ -261,7 +269,7 @@ def check_tool_call(
                 "That confirmation_id is not the one the user approved. Use the id from the "
                 "latest preview_order result.",
             )
-        # The model can never self-acknowledge: only an explicit second yes sets this flag.
+        # The model can never self-acknowledge: only the user's yes sets this flag.
         args["acknowledge_warnings"] = bool(state.requires_ack and state.acked)
     elif name == "preview_order" and state.stage == "CLEARED":
         # A fresh preview would discard the yes and make the user confirm all over again.

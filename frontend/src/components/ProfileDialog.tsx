@@ -18,6 +18,8 @@ export function ProfileDialog({
   const [city, setCity] = useState(profile.city)
   const [address, setAddress] = useState(profile.address)
   const [budget, setBudget] = useState(profile.budget)
+  const [weekly, setWeekly] = useState(profile.junk_weekly_limit?.toString() ?? '')
+  const [monthly, setMonthly] = useState(profile.junk_monthly_limit?.toString() ?? '')
   const [error, setError] = useState('')
   const [favourites, setFavourites] = useState<Favourites | null>(null)
 
@@ -27,7 +29,11 @@ export function ProfileDialog({
 
   async function save() {
     try {
-      onSaved(await api<Profile>('/api/me', { method: 'PATCH', json: { diet, allergens, city, address, budget } }))
+      onSaved(await api<Profile>('/api/me', { method: 'PATCH', json: {
+        diet, allergens, city, address, budget,
+        junk_weekly_limit: weekly === '' ? null : Number(weekly),
+        junk_monthly_limit: monthly === '' ? null : Number(monthly),
+      } }))
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Failed to save')
     }
@@ -66,6 +72,14 @@ export function ProfileDialog({
         <label>
           Default budget (₹)
           <input type="number" min={50} value={budget} onChange={(e) => setBudget(+e.target.value)} />
+        </label>
+        <label>
+          Junk food per week (blank = unlimited)
+          <input type="number" min={0} max={500} value={weekly} onChange={(e) => setWeekly(e.target.value)} />
+        </label>
+        <label>
+          Junk food per month (blank = unlimited)
+          <input type="number" min={0} max={500} value={monthly} onChange={(e) => setMonthly(e.target.value)} />
         </label>
         {favourites && (
           <div>

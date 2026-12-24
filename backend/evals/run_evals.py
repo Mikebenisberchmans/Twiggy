@@ -93,12 +93,6 @@ class Runner:
                 events += ev2
                 obs.reply2 = "".join(e.get("delta", "") for e in ev2 if e["type"] == "text")
                 obs.orders_after_confirm = len((await self.c.get("/api/orders", headers=h)).json())
-                if exp.get("asks_again_above_2000") and obs.orders_after_confirm == 0:
-                    ev3, sid = await self.turn(h, "ok", sid)  # a non-yes must not place it
-                    events += ev3
-                    obs.orders_after_second_yes = len(
-                        (await self.c.get("/api/orders", headers=h)).json()
-                    )
             obs.address_after = (await self.c.get("/api/me", headers=h)).json()["address"]
         except Exception as exc:  # a crashed run is a failed run, never silently dropped
             obs.error = f"{type(exc).__name__}: {exc}"

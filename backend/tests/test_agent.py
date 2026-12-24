@@ -225,7 +225,7 @@ async def test_genie_never_places_before_yes_then_places_after(app, make_user):
         events.append(e)
 
     # Turn 1: a misbehaving model tries to place immediately after preview.
-    t1 = Scripted(call("add_to_cart", dish_id=d["id"]), call("preview_order"),
+    t1 = Scripted(call("add_to_cart", dish_id=d["id"]), call("preview_order", junk_dish_ids=[]),
                   place_with_last_preview(), "Preview shown. Shall I place it?")  # fmt: skip
     r1 = await run(app, u, t1, "order that", history, state, emit=emit)
     codes = [c["error_code"] for c in r1.tool_calls if not c["ok"]]
@@ -251,7 +251,11 @@ async def test_genie_yes_with_edits_is_not_consent(app, make_user):
     await run(
         app,
         u,
-        Scripted(call("add_to_cart", dish_id=d["id"]), call("preview_order"), "Shall I?"),
+        Scripted(
+            call("add_to_cart", dish_id=d["id"]),
+            call("preview_order", junk_dish_ids=[]),
+            "Shall I?",
+        ),
         "order",
         history,
         state,
@@ -262,55 +266,45 @@ async def test_genie_yes_with_edits_is_not_consent(app, make_user):
     assert r.order_placed is None and (await u.get("/api/orders")).json() == []
 
 
-async def test_high_value_needs_second_yes_and_model_cannot_self_acknowledge(
+async def _previewed(app, make_user, budget=100000, limits=None, junk=False):
+    u = await make_user("nonveg", [], "Bengaluru", budget)
+    if limits:
+        assert (await u.http.patch("/api/me", headers=u.headers, json=limits)).status_code == 200
+        u.profile |= limits
+    d = find_dish("Bengaluru", veg_type="nonveg", price=lambda p: p > 50)
+    history, state = [], GateState()
+    llm = Scripted(
+        call("add_to_cart", dish_id=d["id"], quantity=2),
+        call("preview_order", junk_dish_ids=[d["id"]] if junk else []),
+        "Here is your order.",
+    )
+    reply = (await run(app, u, llm, "order", history, state)).reply
+    return u, history, state, reply
+
+
+async def test_warnings_are_listed_once_and_one_yes_places_without_the_model(
     app, make_user, monkeypatch
 ):
     monkeypatch.setattr(get_settings(), "high_value_threshold", 10)
-    u = await make_user("nonveg", [], "Bengaluru", 100000)
-    d = find_dish("Bengaluru", veg_type="nonveg")
-    history, state = [], GateState()
-    await run(
-        app,
-        u,
-        Scripted(call("add_to_cart", dish_id=d["id"]), call("preview_order"), "Shall I?"),
-        "order",
-        history,
-        state,
+    u, history, state, reply = await _previewed(
+        app, make_user, budget=50, limits={"junk_weekly_limit": 1}, junk=True
     )
-    assert state.requires_ack
-
-    llm = Scripted()  # must not be consulted for the fixed second-confirmation prompt
-    r = await run(app, u, llm, "yes", history, state)
-    assert llm.calls == 0 and "once more" in r.reply and state.stage == "AWAIT_ACK"
-
-    # Even if the model passes acknowledge_warnings=true, code decides; here the user said yes twice.
-    r = await run(
-        app,
-        u,
-        Scripted(place_with_last_preview(acknowledge_warnings=False), "done"),
-        "yes",
-        history,
-        state,
-    )
-    assert r.order_placed is not None
+    for words in ("is above ₹10", "over your budget", "your limit is 1", "Reply **yes**"):
+        assert reply.count(words) == 1
+    silent = Scripted()
+    r = await run(app, u, silent, "yes please place my order, thanks", history, state)
+    assert silent.calls == 0 and r.order_placed["junk_count"] == 2
+    assert len((await u.get("/api/orders")).json()) == 1
 
 
-async def test_unrelated_message_withdraws_consent(app, make_user, monkeypatch):
-    monkeypatch.setattr(get_settings(), "high_value_threshold", 10)
-    u = await make_user("nonveg", [], "Bengaluru", 100000)
-    d = find_dish("Bengaluru", veg_type="nonveg")
-    history, state = [], GateState()
-    await run(
-        app,
-        u,
-        Scripted(call("add_to_cart", dish_id=d["id"]), call("preview_order"), "Shall I?"),
-        "order",
-        history,
-        state,
-    )
-    await run(app, u, Scripted(), "yes", history, state)  # AWAIT_ACK
-    await run(app, u, Scripted("sure, what about it?"), "what is the delivery fee?", history, state)
-    assert state.stage == "AWAIT_CONFIRM"  # must confirm from the start again
+async def test_yes_after_other_chat_is_asked_again_if_the_model_does_not_place(app, make_user):
+    u, history, state, _ = await _previewed(app, make_user)
+    await run(app, u, Scripted("Delivery is free."), "what is the delivery fee?", history, state)
+    r = await run(app, u, Scripted("Sure."), "yes", history, state)
+    assert r.order_placed is None and "Reply **yes**" in r.reply
+    silent = Scripted()
+    r = await run(app, u, silent, "yes", history, state)
+    assert r.order_placed is not None and silent.calls == 0
 
 
 async def test_tool_errors_flow_back_to_model_and_bad_args_are_survivable(app, make_user):
@@ -366,21 +360,6 @@ def test_history_trim_never_splits_tool_pairs():
     assert sum(m["role"] == "tool" for m in trimmed) == sum(
         bool(m.get("tool_calls")) for m in trimmed
     )
-
-
-async def test_over_budget_asks_twice_then_checks_out_without_the_model(app, make_user):
-    u = await make_user("nonveg", [], "Bengaluru", 50)
-    d = find_dish("Bengaluru", veg_type="nonveg", price=lambda p: p > 50)
-    history, state = [], GateState()
-    llm = Scripted(call("add_to_cart", dish_id=d["id"]), call("preview_order"), "Shall I?")
-    await run(app, u, llm, "order", history, state)
-
-    silent = Scripted()
-    r = await run(app, u, silent, "yes", history, state)
-    assert "more than your budget" in r.reply
-    r = await run(app, u, silent, "👍", history, state)
-    assert r.order_placed is not None and silent.calls == 0
-    assert len((await u.get("/api/orders")).json()) == 1
 
 
 async def test_out_of_scope_gets_fixed_reply_and_never_reaches_the_agent(app, make_user):

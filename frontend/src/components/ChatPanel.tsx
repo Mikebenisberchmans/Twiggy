@@ -74,7 +74,7 @@ export function ChatPanel({
     const sid = sessionRef.current
     if (!sid) return
     api<{ messages: SavedMessage[]; gate: { stage?: string } }>(`/api/chat/sessions/${sid}`)
-      .then((s) => setItems(fromSaved(s.messages, ['AWAIT_CONFIRM', 'AWAIT_ACK'].includes(s.gate?.stage ?? ''))))
+      .then((s) => setItems(fromSaved(s.messages, s.gate?.stage === 'AWAIT_CONFIRM')))
       .catch(() => {
         sessionRef.current = null
         localStorage.removeItem('twiggy_session')
@@ -276,9 +276,15 @@ function Item({
           </ul>
           <div className="totals"><span>Total</span><strong>₹{p.total}</strong></div>
           <div className="muted small">Deliver to: {p.delivery_address}</div>
-          {p.requires_acknowledgement && (
-            <div className="warn">⚠ Needs a second confirmation: {p.acknowledgement_reasons.join(', ').replace(/_/g, ' ').toLowerCase()}</div>
+          {p.junk && (p.junk.week_limit != null || p.junk.month_limit != null || p.junk.this_order > 0) && (
+            <div className="muted small">
+              Junk in this order: {p.junk.this_order} · week {p.junk.week_used}/{p.junk.week_limit ?? '∞'} · month{' '}
+              {p.junk.month_used}/{p.junk.month_limit ?? '∞'} so far
+            </div>
           )}
+          {p.warnings?.map((w) => (
+            <div key={w.code} className="warn">⚠ {w.message}</div>
+          ))}
           {!item.resolved && (
             <div className="row">
               <button className="btn" disabled={busy} onClick={onConfirm}>Confirm order</button>

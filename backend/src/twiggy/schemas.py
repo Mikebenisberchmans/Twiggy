@@ -66,6 +66,9 @@ class ProfileUpdate(_ProfileFields):
     lat: float | None = Field(default=None, ge=-90, le=90)
     lng: float | None = Field(default=None, ge=-180, le=180)
     budget: int | None = Field(default=None, ge=50, le=100_000)
+    # Sending null clears the limit; leaving the field out keeps it.
+    junk_weekly_limit: int | None = Field(default=None, ge=0, le=500)
+    junk_monthly_limit: int | None = Field(default=None, ge=0, le=500)
 
 
 class EvalTokenIn(_ProfileFields):
@@ -87,6 +90,8 @@ class ProfileOut(BaseModel):
     lat: float | None
     lng: float | None
     budget: int
+    junk_weekly_limit: int | None = None
+    junk_monthly_limit: int | None = None
 
 
 class AuthOut(BaseModel):
@@ -150,6 +155,16 @@ class MenuOut(BaseModel):
 
 
 # ------------------------------------------------------------------ cart
+class JunkUsage(BaseModel):
+    """Junk portions. A null limit means unlimited."""
+
+    this_order: int = 0
+    week_used: int
+    week_limit: int | None
+    month_used: int
+    month_limit: int | None
+
+
 class CartLine(BaseModel):
     dish_id: str
     name: str
@@ -178,6 +193,7 @@ class CartOut(BaseModel):
     total: int
     eta_minutes: int | None
     warnings: list[Warning_] = Field(default_factory=list)
+    junk: JunkUsage | None = None
 
 
 # ------------------------------------------------------------------ suggestions
@@ -221,6 +237,9 @@ class PreferencesOut(BaseModel):
     allergens: list[str]
     city: str
     budget: int
+    junk_weekly_limit: int | None
+    junk_monthly_limit: int | None
+    junk: JunkUsage
     address: str = Field(description="Read only; change it in the profile page")
     favourites: Favourites
 
@@ -316,11 +335,18 @@ class PreviewOut(BaseModel):
     eta_minutes: int
     delivery_address: str
     requires_acknowledgement: bool = Field(
-        description="True when the user must explicitly confirm a second time (high value / over "
-        "budget). place_order then needs acknowledge_warnings=true."
+        description="True when the order has warnings (high value, over budget, junk limit). "
+        "Include them in the one approval you ask for; place_order then needs "
+        "acknowledge_warnings=true."
     )
     acknowledgement_reasons: list[str]
     warnings: list[Warning_]
+    junk: JunkUsage
+    approval: Literal["popup", "chat"] = Field(
+        default="chat",
+        description="popup: call place_order now, it asks the user itself. chat: ask the user "
+        "once, then call place_order.",
+    )
 
 
 class OrderEventOut(BaseModel):
@@ -343,3 +369,4 @@ class OrderOut(BaseModel):
     estimated_delivery_at: datetime | None
     timeline: list[OrderEventOut]
     cancellable: bool
+    junk_count: int = 0

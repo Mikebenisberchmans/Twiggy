@@ -91,7 +91,7 @@ async def test_full_flow_and_cross_user_isolation(make_user):
     )
     d = find_dish("Bengaluru", veg_type="nonveg")
     await a.tool("add_to_cart", {"dish_id": d["id"], "quantity": 2})
-    pv = await a.tool("preview_order", {"max_total": 100000})
+    pv = await a.tool("preview_order", {"max_total": 100000, "junk_dish_ids": []})
     assert pv["confirmation_id"].startswith("cnf_") and pv["expires_in_seconds"] > 0
     assert (await b.tool("place_order", {"confirmation_id": pv["confirmation_id"]}))["error"][
         "code"

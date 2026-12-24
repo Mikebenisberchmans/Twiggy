@@ -39,6 +39,8 @@ class User(Base):
     lat: Mapped[float | None] = mapped_column(Float)
     lng: Mapped[float | None] = mapped_column(Float)
     budget: Mapped[int] = mapped_column(Integer, default=500)
+    junk_weekly_limit: Mapped[int | None] = mapped_column(Integer)
+    junk_monthly_limit: Mapped[int | None] = mapped_column(Integer)
     is_eval: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -125,6 +127,19 @@ class Order(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     next_transition_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    junk_count: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class JunkItem(Base):
+    __tablename__ = "junk_items"
+    order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), primary_key=True)
+    dish_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    restaurant_id: Mapped[str] = mapped_column(Text)
+    dish_name: Mapped[str] = mapped_column(Text)
+    quantity: Mapped[int] = mapped_column(Integer)
+    unit_price: Mapped[int] = mapped_column(Integer)
+    ordered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class OrderEvent(Base):

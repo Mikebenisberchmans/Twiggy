@@ -205,6 +205,7 @@ async def clear_cart(uid: UserId) -> CartOut:
 # ---------------------------------------------------------------------------------- orders
 class PreviewIn(BaseModel):
     max_total: int | None = Field(default=None, ge=1)
+    junk_dish_ids: list[str] = Field(default_factory=list, max_length=40)
 
 
 class PlaceIn(BaseModel):
@@ -215,7 +216,8 @@ class PlaceIn(BaseModel):
 @router.post("/orders/preview", response_model=PreviewOut, tags=["orders"])
 async def preview(uid: UserId, body: PreviewIn | None = None) -> PreviewOut:
     mt = body.max_total if body else None
-    return await run_tx(lambda s: orders.preview_order(s, uid, mt))
+    junk_ids = body.junk_dish_ids if body else []
+    return await run_tx(lambda s: orders.preview_order(s, uid, mt, junk_ids))
 
 
 @router.post("/orders", response_model=OrderOut, status_code=201, tags=["orders"])

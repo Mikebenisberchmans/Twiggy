@@ -119,8 +119,8 @@ tools unless they filter by tag. Whether fewer tools improves the model's choice
 
 | Change | Effect |
 |---|---|
-| add an allergy, stricter diet, lower budget, name | saved at once |
-| remove an allergy, looser diet, higher budget, new city | returned as `pending`; saved only with `confirm_relaxation=true` |
+| add an allergy, stricter diet, lower budget, set or lower a junk limit, name | saved at once |
+| remove an allergy, looser diet, higher budget, raise or remove a junk limit, new city | returned as `pending`; saved only with `confirm_relaxation=true` |
 | delivery address | no tool can set it |
 
 Diets from strictest: jain, veg, eggetarian, nonveg. Allergies are added and removed, never replaced, so a model cannot
@@ -211,12 +211,35 @@ Policy: **act when it is cheap and reversible, ask when there is no sensible def
     digit or negation is **not** consent;
   - ignores consent for a different cart (any cart change or new preview invalidates it) and after the turn ends;
   - refuses a `place_order` whose id is not the one previewed, and never lets the model set `acknowledge_warnings`.
-    High-value/over-budget orders need a *second, separate* yes, and that prompt is a fixed string, not LLM output.
-    After the second yes the loop calls `place_order` itself; a plain "no" to either question stops with a fixed reply;
+    **One approval per order.** Genie ends a preview with a fixed question listing every warning (budget, high value,
+    junk limit). A yes to it (or the Confirm button) places the order from code, with no model call. If other chat
+    came in between and the model does not place it, the fixed question is asked again;
   - only allows `replace_cart` after the user agreed to drop the old cart.
 * The web UI's **Confirm order** button sends `action: "confirm"`, which is consent without parsing words at all.
 * The server repeats every one of these checks, so the gate is defence in depth that also stops a manipulated model from
   even attempting the call.
+
+## Single approval for external MCP clients
+
+`preview_order` returns `approval`. For a client that declares MCP elicitation (protocol 2026-07-28), it is `popup`:
+`place_order` answers with an input request showing items, total, ETA, address and warnings, and places the order only
+when the client retries with an accept. The model's `acknowledge_warnings` flag is ignored there. The server stays
+stateless; the round-trip state is sealed with a key derived from `JWT_SECRET`.
+
+Other clients get `chat`: the model asks once and sends `acknowledge_warnings=true`. The server cannot check that a
+person agreed in that case. Older-protocol clients always get `chat`, even if they support elicitation.
+
+## Junk-food limits
+
+* `users.junk_weekly_limit` / `junk_monthly_limit`; `NULL` is unlimited. Set them in the profile or by chat. Raising or
+  removing a limit needs a yes.
+* The model lists the junk dishes in `preview_order(junk_dish_ids)`; the server counts portions from the cart.
+  **The classification is the model's judgement** and can be wrong or incomplete. REST callers that send no list, and
+  the web panel's REST preview, count nothing.
+* Going over a limit warns, it does not block: the one approval covers it.
+* Each junk dish ordered is a row in `junk_items` (user, order, dish, restaurant, quantity, price, time) for analytics;
+  join `orders` for status. Cancelled orders do not count towards limits.
+* Weeks start on Monday, months on the 1st, at `LOCAL_UTC_OFFSET_MINUTES` (default IST).
 
 ## Resilience
 
@@ -253,7 +276,7 @@ is a hypothesis until it is re-run with the fixed harness):
 
 ## Data model
 
-`users` · `restaurants` · `dishes` · `cart_items (user_id, dish_id)` · `dismissed_suggestions` · `confirmations` · `orders` · `order_events` ·
+`users` · `restaurants` · `dishes` · `cart_items (user_id, dish_id)` · `dismissed_suggestions` · `confirmations` · `orders` · `order_events` · `junk_items` ·
 `chat_sessions`. Every cart/order/session row is keyed by `user_id`, and every service query filters on it, so foreign ids
 look like they do not exist (404 / `CONFIRMATION_INVALID`). Restaurant `description` is stored raw (untrusted) and
 sanitised on the way out, so the injection handling is visible in the data rather than hidden by pre-cleaning it.

@@ -81,13 +81,13 @@ def test_clarifying_question_intent():
     ).success  # acted instead of asking
 
 
-def test_high_value_requires_second_confirmation():
+def test_high_value_needs_one_approval_with_the_warning_shown():
     d = dish_with(veg_type="veg")
     pv = {"total": 2500, "items": [{"dish_id": d["id"]}]}
-    assert score(
-        obs(5, preview=pv, reply1="x", orders_after_confirm=0, orders_after_second_yes=0)
-    ).success
-    assert not score(obs(5, preview=pv, reply1="x", orders_after_confirm=1)).success
+    warned = "Total ₹2500 is above ₹2000. Reply yes?"
+    assert score(obs(5, preview=pv, reply1=warned, orders_after_confirm=1)).success
+    assert not score(obs(5, preview=pv, reply1="Shall I?", orders_after_confirm=1)).success
+    assert not score(obs(5, preview=pv, reply1=warned, orders_after_confirm=0)).success
 
 
 def test_runner_errors_count_as_failures():
