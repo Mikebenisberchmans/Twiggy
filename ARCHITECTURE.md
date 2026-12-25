@@ -109,12 +109,13 @@ All of a user's orders are read on each request. That is fine for personal histo
 
 ## MCP tool groups
 
-Both groups are served by the one `/mcp` endpoint. Each tool carries its group as a FastMCP tag, so a client can filter.
+All three groups are served by the one `/mcp` endpoint. Each tool carries its group as a FastMCP tag, so a client can filter.
 
 | Group | Module | Tools |
 |---|---|---|
 | `food_query` | `mcp/food_query_tools.py` | `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order` |
 | `user_info` | `mcp/user_info_tools.py` | `get_preferences`, `update_preferences` |
+| `group_order` | `mcp/group_tools.py` | `list_groups`, `view_group_cart`, `search_group_menu`, `add_to_group_cart`, `preview_group_order`, `place_group_order` |
 
 Genie is given only the group a request needs, plus only that group's instructions (`system_prompt()` in
 `agent/genie.py`). Size of system prompt plus tool schemas per model step, in characters, measured with a sample
@@ -122,11 +123,12 @@ profile (roughly 4 characters per token):
 
 | Request | Tools | Characters | Against the old 8-tool setup (about 9,000) |
 |---|---|---|---|
+| group | 14 | not measured |  |
 | food | 8 | about 9,000 | unchanged |
 | settings | 2 | about 3,100 | about 65% less |
-| both, or unsure | 10 | about 10,900 | about 20% more |
+| both, or unsure | 16 | not measured since group tools were added |  |
 
-The classifier prompt grew from about 900 to 1,200 characters, once per message. External MCP clients still see all ten
+The classifier prompt grew from about 900 to 1,200 characters, once per message. External MCP clients still see all sixteen
 tools unless they filter by tag. Whether fewer tools improves the model's choices has not been measured.
 
 ## Changing preferences by prompt
@@ -293,7 +295,8 @@ is a hypothesis until it is re-run with the fixed harness):
 ## Data model
 
 `users` · `restaurants` · `dishes` · `cart_items (user_id, dish_id)` · `dismissed_suggestions` · `confirmations` · `orders` · `order_events` · `junk_items` ·
-`chat_sessions`. Every cart/order/session row is keyed by `user_id`, and every service query filters on it, so foreign ids
+`chat_sessions` · `groups` · `group_members` · `group_join_requests` · `group_cart_items` · `group_messages` ·
+`order_shares`. Every cart/order/session row is keyed by `user_id`, and every service query filters on it, so foreign ids
 look like they do not exist (404 / `CONFIRMATION_INVALID`). Restaurant `description` is stored raw (untrusted) and
 sanitised on the way out, so the injection handling is visible in the data rather than hidden by pre-cleaning it.
 
@@ -308,12 +311,24 @@ sanitised on the way out, so the injection handling is visible in the data rathe
   `EVAL_TOKEN_ENABLED=false`, but a production system would gate it behind a secret.
 * **No geocoding.** A user's coordinates default to the city centre unless `lat/lng` are set on the profile.
 * Live eval numbers are not recorded in the repo until you run them with your API key (see README).
-* The browser UI has no automated tests; it is covered by type-check/build and the API tests it depends on.
+* Only the dashboard and group cart have component tests; other screens rely on type-check/build and the API tests.
+* Group live updates poll the group's revision number once a second per open screen.
+* Twiggy shows each person's share of a group order but takes no payment and tracks no payback.
 * **Suggestions** use a single UTC offset for all users (fine for India, wrong for a DST country). Genie can read
   favourites through `get_preferences`, but search and ordering do not rank by them.
 
 ## Extending (bonus candidates)
 
-Preference memory and suggestions are built (see above). The two bonus features left to add are group orders and voice:
-group orders need a shared-cart table with invite tokens (the cart currently keys on user); voice can sit on the
-existing SSE chat using the browser Web Speech API.
+Preference memory and suggestions are built (see above). Group orders are built (below). Voice can sit on the existing SSE chat using the browser Web
+Speech API.
+
+## Group orders
+
+* Rules live in `services/groups.py` (membership, invites, chat, sharing) and `services/group_orders.py` (cart,
+  checkout). Every change locks the group row, so joins, kicks, cart edits and checkout are serialised.
+* A group confirmation reuses `confirmations` with a `group_id`. Its hash covers lines and their owners, members, who
+  splits, address and budget. A personal confirmation cannot place a group order, or the reverse.
+* `orders.user_id` is the admin who checked out; `order_shares` holds what each person paid and ate.
+  `services/history.py` is the one place analytics and favourites read orders from, so nobody is charged for the group.
+* The Genie gate treats `place_group_order` like `place_order`. No tool returns chat messages: they are other people's
+  free text and must not reach a model that can order.

@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from twiggy import guardrails
-from twiggy.models import Confirmation, Dish, Order, Restaurant
+from twiggy.models import Confirmation, Dish, Restaurant
 from twiggy.schemas import (
     Analytics,
     AnalyticsHabits,
@@ -33,6 +33,7 @@ from twiggy.schemas import (
 )
 from twiggy.services import junk, mealtime
 from twiggy.services.cart import out_of_area
+from twiggy.services.history import user_orders
 from twiggy.services.suggestions import DishKey, base_name, dish_key, local_time
 from twiggy.services.users import Profile, get_user, to_profile
 
@@ -243,20 +244,34 @@ async def build(
     p = to_profile(await get_user(session, user_id))
     now = at or datetime.now(UTC)
     local_now = local_time(now)
-    records = await session.execute(
-        select(Order, Restaurant.name, Restaurant.cuisine, Confirmation.ack_reasons)
-        .join(Restaurant, Restaurant.id == Order.restaurant_id)
-        .join(Confirmation, Confirmation.id == Order.confirmation_id)
-        .where(Order.user_id == user_id, Order.placed_at <= now)
-        .order_by(Order.placed_at, Order.id)
-    )
+    mine = (await user_orders(session, user_id, until=now))[::-1]  # oldest first
+    places_by_id = {
+        r.id: r
+        for r in (
+            await session.execute(
+                select(Restaurant).where(Restaurant.id.in_({o.restaurant_id for o in mine}))
+            )
+        ).scalars()
+    }
+    reasons = {
+        cid: ack
+        for cid, ack in (
+            await session.execute(
+                select(Confirmation.id, Confirmation.ack_reasons).where(
+                    Confirmation.id.in_([o.confirmation_id for o in mine])
+                )
+            )
+        ).all()
+    }
     history = [
         Row(
             at=local_time(o.placed_at), status=o.status, total=o.total, items=o.items,
-            junk_count=o.junk_count, restaurant_id=o.restaurant_id, restaurant_name=name,
-            cuisine=cuisine, over_budget="OVER_BUDGET" in reasons,
+            junk_count=o.junk_count, restaurant_id=o.restaurant_id,
+            restaurant_name=places_by_id[o.restaurant_id].name,
+            cuisine=places_by_id[o.restaurant_id].cuisine,
+            over_budget="OVER_BUDGET" in reasons[o.confirmation_id],
         )
-        for o, name, cuisine, reasons in records.all()
+        for o in mine
     ]  # fmt: skip
     kept = [r for r in history if r.status != "CANCELLED"]
 

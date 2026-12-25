@@ -19,7 +19,10 @@ export interface Profile {
   budget: number
   junk_weekly_limit: number | null
   junk_monthly_limit: number | null
+  share_mode: ShareMode
 }
+
+export type ShareMode = 'off' | 'on' | 'limited'
 
 export interface CartLine {
   dish_id: string
@@ -55,6 +58,9 @@ export interface Preview {
   warnings: { code: string; message: string }[]
   junk?: JunkUsage
   expires_in_seconds: number
+  /** Group orders only. */
+  group_name?: string
+  shares?: Share[]
 }
 
 export interface Order {
@@ -67,6 +73,8 @@ export interface Order {
   delivery_address: string
   timeline: { status: OrderStatus; at: string }[]
   cancellable: boolean
+  group_name?: string | null
+  your_share?: number | null
 }
 
 export type OrderStatus =
@@ -173,4 +181,99 @@ export interface Analytics {
   junk: { period_portions: number; usage: JunkUsage }
   over_budget_orders: number
   insights: string[]
+}
+
+export interface GroupSummary {
+  group_id: string
+  name: string
+  is_admin: boolean
+  member_count: number
+  unread: number
+  share_here: boolean
+}
+
+export interface GroupMember {
+  member_id: string
+  name: string
+  is_admin: boolean
+  is_you: boolean
+}
+
+export interface GroupInfo {
+  group_id: string
+  name: string
+  is_admin: boolean
+  city: string | null
+  address: string
+  budget: number | null
+  members: GroupMember[]
+  join_requests: GroupMember[]
+  share_here: boolean
+}
+
+export interface GroupLine extends CartLine {
+  member_id: string
+  member_name: string
+  yours: boolean
+  can_remove: boolean
+  your_allergens: string[]
+}
+
+export interface Share {
+  member_id: string
+  name: string
+  amount: number
+  in_split: boolean
+  is_you: boolean
+}
+
+export interface GroupCart {
+  group_id: string
+  is_admin: boolean
+  restaurant_id: string | null
+  restaurant_name: string | null
+  items: GroupLine[]
+  item_count: number
+  total: number
+  eta_minutes: number | null
+  budget: number | null
+  over_budget: boolean
+  delivery_address: string | null
+  your_estimated_share: number
+  warnings: { code: string; message: string }[]
+  pending_shares: Share[]
+  members: GroupMember[]
+}
+
+export interface GroupPreview {
+  confirmation_id: string
+  group_name: string
+  restaurant_name: string
+  items: CartLine[]
+  total: number
+  eta_minutes: number
+  delivery_address: string
+  shares: Share[]
+  warnings: { code: string; message: string }[]
+}
+
+export interface GroupMessage {
+  id: number
+  kind: 'text' | 'activity' | 'share'
+  name: string
+  body: string
+  deleted: boolean
+  can_delete: boolean
+  is_you: boolean
+  created_at: string
+}
+
+export interface MenuSearch {
+  restaurants: { id: string; name: string; cuisine: string; rating: number }[]
+  note: string | null
+}
+
+export interface Menu {
+  restaurant: { id: string; name: string }
+  dishes: { id: string; name: string; price: number; spice_level: number; allergens: string[] }[]
 }

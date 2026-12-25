@@ -109,6 +109,8 @@ class GateState:
     pending_changes: list[str] = field(default_factory=list)  # the same, in words
     prefs_cleared: bool = False  # the user said yes in this turn
     route: str = "both"  # tool groups of the last classified message
+    group: bool = False  # the preview waiting for a yes is a group order
+    split: list[str] = field(default_factory=list)  # "Name ₹N", for the group question
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -130,11 +132,25 @@ PREFERENCE_PROMPT = (
 PREFERENCE_DECLINED_REPLY = "Okay, I have left those settings as they were."
 
 
+GROUP_DECLINED_REPLY = (
+    "Okay, I have not placed the group order. The items are still in the group cart."
+)
+PREVIEWS = {"preview_order", "preview_group_order"}
+PLACES = {"place_order", "place_group_order"}
+
+
+def place_tool(state: GateState) -> str:
+    return "place_group_order" if state.group else "place_order"
+
+
 def order_question(state: GateState, *, with_warnings: bool) -> str:
     """The one approval Genie asks for. Fixed text, so warnings cannot be left out."""
     lines = [f"⚠ {w}" for w in state.warnings] if with_warnings else []
     other = ", tell me what to swap," if with_warnings and state.junk_warning else ""
-    lines.append(f"Reply **yes** to place this order (₹{state.total}){other} or **no** to stop.")
+    if state.group and with_warnings:
+        lines.append("Each pays: " + ", ".join(state.split))
+    what = "group order" if state.group else "order"
+    lines.append(f"Reply **yes** to place this {what} (₹{state.total}){other} or **no** to stop.")
     return "\n".join(lines)
 
 
@@ -164,8 +180,9 @@ def on_user_message(state: GateState, text: str, *, button_confirm: bool = False
 
     if state.stage == "AWAIT_CONFIRM":
         if (asked or state.requires_ack) and is_refusal(text):
+            reply = GROUP_DECLINED_REPLY if state.group else DECLINED_REPLY
             _reset_order_flow(state)
-            return DECLINED_REPLY
+            return reply
         if yes:
             state.stage = "CLEARED"
             state.acked = True
@@ -190,7 +207,9 @@ def on_turn_end(state: GateState) -> None:
 def on_tool_result(
     state: GateState, name: str, args: dict[str, Any], ok: bool, data: dict[str, Any]
 ) -> None:
-    if name == "preview_order" and ok:
+    if name in PREVIEWS and ok:
+        state.group = name == "preview_group_order"
+        state.split = [f"{s['name']} ₹{s['amount']}" for s in data.get("shares") or []]
         state.stage = "AWAIT_CONFIRM"
         state.confirmation_id = data.get("confirmation_id")
         state.total = data.get("total")
@@ -207,6 +226,8 @@ def on_tool_result(
         if data.get("pending"):
             state.pending_prefs = dict(data.get("pending_arguments") or {})
             state.pending_changes = list(data["pending"])
+    elif name == "add_to_group_cart" and ok:
+        _reset_order_flow(state)
     elif name == "add_to_cart":
         if ok:
             _reset_order_flow(state)
@@ -214,8 +235,8 @@ def on_tool_result(
         elif (data.get("error") or {}).get("code") == "CART_RESTAURANT_CONFLICT":
             state.conflict_dish = str(args.get("dish_id", "")).upper() or None
             _reset_order_flow(state)  # a "yes" now answers the cart question, not the order
-    elif (name == "place_order" and ok) or (
-        name == "place_order"
+    elif (name in PLACES and ok) or (
+        name in PLACES
         and (data.get("error") or {}).get("code")
         in {
             "CONFIRMATION_EXPIRED",
@@ -237,6 +258,8 @@ def _reset_order_flow(state: GateState) -> None:
     state.asked = state.direct = False
     state.warnings = []
     state.junk_warning = False
+    state.group = False
+    state.split = []
 
 
 def check_tool_call(
@@ -255,7 +278,7 @@ def check_tool_call(
             **(state.pending_prefs or {}),
             "confirm_relaxation": True,
         }
-    elif name == "place_order":
+    elif name in PLACES:
         if state.stage != "CLEARED" or not state.confirmation_id:
             return args, _refusal(
                 "USER_CONFIRMATION_REQUIRED",
@@ -263,7 +286,7 @@ def check_tool_call(
                 "Show the cart preview and ask: shall I place this order? Do not call place_order "
                 "until they reply yes.",
             )
-        if args.get("confirmation_id") != state.confirmation_id:
+        if args.get("confirmation_id") != state.confirmation_id or name != place_tool(state):
             return args, _refusal(
                 "CONFIRMATION_MISMATCH",
                 "That confirmation_id is not the one the user approved. Use the id from the "
@@ -271,11 +294,11 @@ def check_tool_call(
             )
         # The model can never self-acknowledge: only the user's yes sets this flag.
         args["acknowledge_warnings"] = bool(state.requires_ack and state.acked)
-    elif name == "preview_order" and state.stage == "CLEARED":
+    elif name in PREVIEWS and state.stage == "CLEARED":
         # A fresh preview would discard the yes and make the user confirm all over again.
         return args, _refusal(
             "ALREADY_CONFIRMED",
-            f"The user already said yes. Call place_order with "
+            f"The user already said yes. Call {place_tool(state)} with "
             f"confirmation_id={state.confirmation_id}.",
         )
     elif name == "add_to_cart":

@@ -30,6 +30,11 @@ class Unauthorized(DomainError):
     default_code = "UNAUTHORIZED"
 
 
+class Forbidden(DomainError):
+    status_code = 403
+    default_code = "FORBIDDEN"
+
+
 class NotFound(DomainError):
     status_code = 404
     default_code = "NOT_FOUND"

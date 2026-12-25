@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, ApiError, tokenStore } from '../api'
-import type { Diet, Favourites, Profile } from '../types'
+import type { Diet, Favourites, GroupSummary, Profile, ShareMode } from '../types'
 import { AllergenPicker, CITIES } from './AuthPage'
 import { FavouriteList } from './FavouriteList'
 
@@ -20,19 +20,26 @@ export function ProfileDialog({
   const [budget, setBudget] = useState(profile.budget)
   const [weekly, setWeekly] = useState(profile.junk_weekly_limit?.toString() ?? '')
   const [monthly, setMonthly] = useState(profile.junk_monthly_limit?.toString() ?? '')
+  const [shareMode, setShareMode] = useState<ShareMode>(profile.share_mode ?? 'off')
+  const [groups, setGroups] = useState<GroupSummary[]>([])
   const [error, setError] = useState('')
   const [favourites, setFavourites] = useState<Favourites | null>(null)
 
   useEffect(() => {
     api<Favourites>('/api/me/favourites').then(setFavourites).catch(() => undefined)
+    api<GroupSummary[]>('/api/groups').then(setGroups).catch(() => undefined)
   }, [])
 
   async function save() {
     try {
+      if (shareMode === 'limited')
+        for (const g of groups)
+          await api(`/api/groups/${g.group_id}/sharing`, { method: 'PATCH', json: { share_here: g.share_here } })
       onSaved(await api<Profile>('/api/me', { method: 'PATCH', json: {
         diet, allergens, city, address, budget,
         junk_weekly_limit: weekly === '' ? null : Number(weekly),
         junk_monthly_limit: monthly === '' ? null : Number(monthly),
+        share_mode: shareMode,
       } }))
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Failed to save')
@@ -81,6 +88,31 @@ export function ProfileDialog({
           Junk food per month (blank = unlimited)
           <input type="number" min={0} max={500} value={monthly} onChange={(e) => setMonthly(e.target.value)} />
         </label>
+        <label>
+          Share my personal orders with groups
+          <select value={shareMode} onChange={(e) => setShareMode(e.target.value as ShareMode)}>
+            <option value="off">Off: tell no one</option>
+            <option value="on">On: announce in all my groups</option>
+            <option value="limited">Limited: only the groups I pick</option>
+          </select>
+        </label>
+        {shareMode === 'limited' &&
+          (groups.length === 0 ? (
+            <p className="muted small">You are not in any group yet.</p>
+          ) : (
+            <div className="ticks">
+              {groups.map((g) => (
+                <label key={g.group_id}>
+                  <input
+                    type="checkbox"
+                    checked={g.share_here}
+                    onChange={(e) => setGroups((all) => all.map((x) => (x.group_id === g.group_id ? { ...x, share_here: e.target.checked } : x)))}
+                  />
+                  {g.name}
+                </label>
+              ))}
+            </div>
+          ))}
         {favourites && (
           <div>
             <div className="muted small">Favourites, learned from your orders</div>

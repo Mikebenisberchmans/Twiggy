@@ -10,3 +10,4 @@ frontend/dist/
 backend/evals/results/*.json
 backend/evals/results/latest.md
 *.log
+voice/

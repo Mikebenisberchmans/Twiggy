@@ -9,9 +9,9 @@ One FastAPI deployable serves three things over the same service layer:
 | Piece | Where | Notes |
 |---|---|---|
 | Commerce API | `/api/*` | auth, profile, search, menus, cart, orders, order-status simulator, SSE tracking |
-| **MCP server** | `/mcp` | FastMCP, Streamable HTTP, bearer token per user, 10 typed tools in two groups |
+| **MCP server** | `/mcp` | FastMCP, Streamable HTTP, bearer token per user, 16 typed tools in three groups |
 | Genie agent | `/api/chat` (SSE) | tool-calling loop that consumes the **same MCP tools** |
-| Web app | `frontend/` | React: streaming chat, visible tool calls, suggestions panel, live cart, live order tracking |
+| Web app | `frontend/` | React: streaming chat, visible tool calls, suggestions panel, live cart, live order tracking, group orders with chat |
 
 Stack: Python 3.12 · FastAPI · FastMCP 4 · SQLAlchemy (async) + asyncpg · Supabase Postgres · React + Vite · `uv`.
 Design details and trade-offs: [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -98,12 +98,28 @@ A separate LLM call classifies the message, and the server sends the reply above
   restaurant per cart.
 * **Loosening a saved preference** in Genie needs a plain yes to a fixed question; the model cannot confirm it.
 
+## Group orders
+
+* **Groups** button in the web app: create a group, or join with an invite link. Any member can make a link; it works
+  for 7 days and the admin approves each person. No limit on groups or members.
+* **Shared cart** (one restaurant, 40 items): members remove only their own dishes, the admin any. Each dish is checked
+  against the diet and allergens of whoever added it.
+* **Checkout** is the admin's: they pick who splits the bill, everyone sees their contribution, and the usual
+  single-use confirmation places it. Leftover rupees go one each, starting with the admin.
+* **Analytics** records each person's share as spending and only the dishes they added.
+* **Chat** with unread counts and deletion. **Order sharing** (profile: off / on / limited) announces your personal
+  orders in the groups you choose.
+* **Junk limits:** only dishes added through Genie or MCP are marked as junk; the menu screen counts nothing, like the
+  personal cart's REST calls.
+
+Existing databases: run `uv run twiggy-migrate` (or `twiggy-seed`) to apply `migrations/004_groups.sql`.
+
 ## Tests
 
 ```bash
 cd backend
 createdb twiggy_test            # any empty Postgres DB; override with TEST_DATABASE_URL
-uv run pytest -q                # 278 tests: unit, REST, MCP over the real HTTP/auth stack, agent, SSE
+uv run pytest -q                # 311 tests: unit, REST, MCP over the real HTTP/auth stack, agent, SSE
 make lint                       # ruff + mypy
 ```
 
@@ -156,9 +172,9 @@ appended to `evals/results/run-*.jsonl`, so a crash never loses completed work. 
 ```
 backend/src/twiggy/
   guardrails.py        pure safety rules (diet, allergens, untrusted-text sanitiser)
-  services/            users · preferences · catalog · cart · orders · suggestions · weather (business logic)
+  services/            users · preferences · catalog · cart · orders · groups · group_orders · history · suggestions · weather
   api/                 REST + chat SSE (thin adapters)
-  mcp/                 server · food_query_tools · user_info_tools (thin adapters over services) · groups
+  mcp/                 server · food_query_tools · user_info_tools · group_tools (thin adapters over services) · groups
   agent/               llm client (retry/backoff) · toolbox (MCP client) · gate · scope guard · genie loop
   simulator.py         order lifecycle worker
 backend/migrations/    SQL schema   backend/data/  dataset   backend/evals/  eval harness

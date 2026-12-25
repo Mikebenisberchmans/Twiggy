@@ -26,6 +26,8 @@ log = logging.getLogger(__name__)
 RETRY_SAFE = {
     "search_restaurants", "get_menu", "view_cart", "track_order",
     "preview_order", "place_order", "cancel_order", "get_preferences", "update_preferences",
+    "list_groups", "view_group_cart", "search_group_menu", "preview_group_order",
+    "place_group_order",
 }  # fmt: skip
 
 

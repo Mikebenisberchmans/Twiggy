@@ -72,6 +72,11 @@ export function OrderTracker({
       <div className="muted small">
         {order.restaurant_name} · ₹{order.total} · {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
       </div>
+      {order.group_name && (
+        <div className="small">
+          Group order · {order.group_name} · your contribution ₹{order.your_share ?? 0}
+        </div>
+      )}
       {!cancelled && (
         <div className="steps">
           {STEPS.map((s, i) => (

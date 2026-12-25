@@ -42,6 +42,7 @@ class User(Base):
     junk_weekly_limit: Mapped[int | None] = mapped_column(Integer)
     junk_monthly_limit: Mapped[int | None] = mapped_column(Integer)
     is_eval: Mapped[bool] = mapped_column(Boolean, default=False)
+    share_mode: Mapped[str] = mapped_column(Text, default="off")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -104,6 +105,7 @@ class Confirmation(Base):
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     order_id: Mapped[str | None] = mapped_column(Text)
+    group_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
 
 
 class Order(Base):
@@ -128,13 +130,15 @@ class Order(Base):
     next_transition_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     junk_count: Mapped[int] = mapped_column(Integer, default=0)
+    group_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    group_name: Mapped[str | None] = mapped_column(Text)
 
 
 class JunkItem(Base):
     __tablename__ = "junk_items"
     order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), primary_key=True)
     dish_id: Mapped[str] = mapped_column(Text, primary_key=True)
-    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
     restaurant_id: Mapped[str] = mapped_column(Text)
     dish_name: Mapped[str] = mapped_column(Text)
     quantity: Mapped[int] = mapped_column(Integer)
@@ -158,3 +162,66 @@ class ChatSession(Base):
     state: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Group(Base):
+    __tablename__ = "groups"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(Text)
+    admin_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    city: Mapped[str | None] = mapped_column(Text)
+    address: Mapped[str] = mapped_column(Text, default="")
+    lat: Mapped[float | None] = mapped_column(Float)
+    lng: Mapped[float | None] = mapped_column(Float)
+    budget: Mapped[int | None] = mapped_column(Integer)
+    invite_token: Mapped[str | None] = mapped_column(Text)
+    invite_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    rev: Mapped[int] = mapped_column(BigInteger, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class GroupMember(Base):
+    __tablename__ = "group_members"
+    group_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("groups.id"), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_read_id: Mapped[int] = mapped_column(BigInteger, default=0)
+    share_here: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class GroupJoinRequest(Base):
+    __tablename__ = "group_join_requests"
+    group_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("groups.id"), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class GroupCartItem(Base):
+    __tablename__ = "group_cart_items"
+    group_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("groups.id"), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    dish_id: Mapped[str] = mapped_column(ForeignKey("dishes.id"), primary_key=True)
+    quantity: Mapped[int] = mapped_column(Integer)
+    is_junk: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class GroupMessage(Base):
+    __tablename__ = "group_messages"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    group_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("groups.id"))
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    kind: Mapped[str] = mapped_column(Text)
+    body: Mapped[str] = mapped_column(Text)
+    order_id: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class OrderShare(Base):
+    __tablename__ = "order_shares"
+    order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    amount: Mapped[int] = mapped_column(Integer)
+    items: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    junk_count: Mapped[int] = mapped_column(Integer, default=0)

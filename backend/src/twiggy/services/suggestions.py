@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from twiggy.config import get_settings
 from twiggy.errors import NotFound
-from twiggy.models import ChatSession, Dish, DismissedSuggestion, Order, Restaurant
+from twiggy.models import ChatSession, Dish, DismissedSuggestion, Restaurant
 from twiggy.schemas import (
     DayPreference,
     DayType,
@@ -50,6 +50,7 @@ from twiggy.schemas import (
     WeatherSection,
 )
 from twiggy.services import catalog, mealtime, weather
+from twiggy.services.history import MyOrder, user_orders
 from twiggy.services.users import Profile, get_user, to_profile
 
 HISTORY_LIMIT = 200
@@ -143,17 +144,13 @@ async def _dismissed(session: AsyncSession, user_id: uuid.UUID) -> set[DishKey]:
     return {dish_key(rid, name) for rid, name in rows.all()}
 
 
-async def _history(session: AsyncSession, user_id: uuid.UUID) -> list[Order]:
-    rows = await session.execute(
-        select(Order)
-        .where(Order.user_id == user_id, Order.status != "CANCELLED")
-        .order_by(Order.placed_at.desc())
-        .limit(HISTORY_LIMIT)
-    )
-    return list(rows.scalars())
+async def _history(session: AsyncSession, user_id: uuid.UUID) -> list[MyOrder]:
+    orders = await user_orders(session, user_id, include_cancelled=False, limit=HISTORY_LIMIT)
+    # Paying a share of a group order without eating from it is not a taste.
+    return [o for o in orders if o.items]
 
 
-async def _favourites(session: AsyncSession, orders: list[Order]) -> Favourites:
+async def _favourites(session: AsyncSession, orders: list[MyOrder]) -> Favourites:
     """Counted in orders, not quantity: three biryanis in one order is one visit."""
     threshold = get_settings().favourite_after_orders
     visits = Counter(o.restaurant_id for o in orders)
@@ -193,7 +190,7 @@ async def favourites(session: AsyncSession, user_id: uuid.UUID) -> Favourites:
 
 
 def _cross_recommend(
-    fav: Favourites, orders: list[Order], pool: list[tuple[RestaurantInfo, DishOut]]
+    fav: Favourites, orders: list[MyOrder], pool: list[tuple[RestaurantInfo, DishOut]]
 ) -> list[SuggestedDish]:
     """``pool`` must already be limited to what is safe, orderable and within budget."""
     out: list[SuggestedDish] = []
@@ -631,7 +628,7 @@ def _tenths(rating: float) -> int:
 
 
 async def _usual_ratings(
-    session: AsyncSession, orders: list[Order], fav_dishes: set[str]
+    session: AsyncSession, orders: list[MyOrder], fav_dishes: set[str]
 ) -> dict[str, tuple[set[str], float]]:
     """favourite dish -> (restaurants it was ordered from, rating of the usual one)."""
     had: dict[str, Counter[str]] = {name: Counter() for name in fav_dishes}
@@ -667,7 +664,7 @@ def _worse_copy(
 def _for_you_section(
     cards: list[SuggestedDish],
     infos: dict[str, RestaurantInfo],
-    orders: list[Order],
+    orders: list[MyOrder],
     usual_places: dict[str, tuple[set[str], float]],
     taste: _Taste,
     now: datetime,

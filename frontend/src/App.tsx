@@ -4,6 +4,8 @@ import { AuthPage } from './components/AuthPage'
 import { CartPanel } from './components/CartPanel'
 import { ChatPanel } from './components/ChatPanel'
 import { Dashboard } from './components/Dashboard'
+import { GroupsView } from './components/groups/GroupsView'
+import { JoinDialog } from './components/groups/JoinDialog'
 import { OrdersPanel } from './components/OrdersPanel'
 import { ProfileDialog } from './components/ProfileDialog'
 import { SuggestionsPanel } from './components/SuggestionsPanel'
@@ -19,6 +21,19 @@ export default function App() {
   const [chatTurn, setChatTurn] = useState(0)
   const [panelAdds, setPanelAdds] = useState(0)
   const [showDashboard, setShowDashboard] = useState(false)
+  const [showGroups, setShowGroups] = useState(false)
+  const [openGroup, setOpenGroup] = useState<string | null>(null)
+  // Kept in the address bar until dealt with, so it survives logging in or signing up.
+  const [invite, setInvite] = useState(() => new URLSearchParams(window.location.search).get('invite'))
+
+  const closeInvite = () => {
+    window.history.replaceState(null, '', window.location.pathname)
+    setInvite(null)
+  }
+  const closeGroups = () => {
+    setShowGroups(false)
+    setOrdersVersion((v) => v + 1) // a group order may have been placed meanwhile
+  }
 
   const onTurnDone = useCallback((sessionId: string | null) => {
     setChatSession(sessionId)
@@ -56,6 +71,7 @@ export default function App() {
     const onLogout = () => {
       setProfile(null)
       setShowDashboard(false)
+      setShowGroups(false)
     }
     window.addEventListener('twiggy:logout', onLogout)
     return () => window.removeEventListener('twiggy:logout', onLogout)
@@ -81,9 +97,23 @@ export default function App() {
         </div>
         <div className="topbar-right">
           <button
+            className={`chip ${showGroups ? 'on' : ''}`}
+            aria-pressed={showGroups}
+            onClick={() => {
+              setShowDashboard(false)
+              if (showGroups) closeGroups()
+              else setShowGroups(true)
+            }}
+          >
+            👥 Groups
+          </button>
+          <button
             className={`chip ${showDashboard ? 'on' : ''}`}
             aria-pressed={showDashboard}
-            onClick={() => setShowDashboard((v) => !v)}
+            onClick={() => {
+              setShowGroups(false)
+              setShowDashboard((v) => !v)
+            }}
           >
             Dashboard
           </button>
@@ -100,6 +130,8 @@ export default function App() {
               setCart(null)
               setChatSession(null)
               setShowDashboard(false)
+              setShowGroups(false)
+              setOpenGroup(null)
             }}
           >
             Log out
@@ -117,8 +149,9 @@ export default function App() {
           onClose={() => setShowDashboard(false)}
         />
       )}
+      {showGroups && <GroupsView initialGroup={openGroup} onClose={closeGroups} />}
       {/* Hidden, not removed: a reply that is still streaming must survive a visit to the dashboard. */}
-      <main className="layout" hidden={showDashboard}>
+      <main className="layout" hidden={showDashboard || showGroups}>
         <SuggestionsPanel
           sessionId={chatSession}
           turn={chatTurn}
@@ -141,6 +174,18 @@ export default function App() {
           <OrdersPanel version={ordersVersion} />
         </aside>
       </main>
+      {invite && (
+        <JoinDialog
+          token={invite}
+          onClose={closeInvite}
+          onOpen={(groupId) => {
+            closeInvite()
+            setOpenGroup(groupId)
+            setShowDashboard(false)
+            setShowGroups(true)
+          }}
+        />
+      )}
       {showProfile && (
         <ProfileDialog
           profile={profile}

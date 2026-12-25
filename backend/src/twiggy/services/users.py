@@ -15,7 +15,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from twiggy.errors import Conflict, Unauthorized, ValidationFailed
 from twiggy.geo import CITY_CENTROIDS
 from twiggy.models import User
-from twiggy.schemas import Diet, EvalTokenIn, LoginIn, ProfileOut, ProfileUpdate, SignupIn
+from twiggy.schemas import (
+    Diet,
+    EvalTokenIn,
+    LoginIn,
+    ProfileOut,
+    ProfileUpdate,
+    ShareMode,
+    SignupIn,
+)
 from twiggy.security import hash_password, verify_password
 
 
@@ -65,13 +73,14 @@ def profile_out(u: User) -> ProfileOut:
         budget=u.budget,
         junk_weekly_limit=u.junk_weekly_limit,
         junk_monthly_limit=u.junk_monthly_limit,
+        share_mode=cast(ShareMode, u.share_mode),
     )
 
 
 async def get_user(session: AsyncSession, user_id: uuid.UUID, *, lock: bool = False) -> User:
     stmt = select(User).where(User.id == user_id)
     if lock:
-        stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update(key_share=True)
     user = (await session.execute(stmt)).scalar_one_or_none()
     if user is None:
         raise Unauthorized("User no longer exists")
@@ -122,7 +131,15 @@ async def update_profile(session: AsyncSession, user_id: uuid.UUID, patch: Profi
         # Moving city invalidates the old geocode.
         user.lat = user.lng = None
     for key, value in changes.items():
-        if value is None and key in {"name", "diet", "allergens", "city", "address", "budget"}:
+        if value is None and key in {
+            "name",
+            "diet",
+            "allergens",
+            "city",
+            "address",
+            "budget",
+            "share_mode",
+        }:
             continue
         setattr(user, key, value)
     if (user.lat is None) != (user.lng is None):

@@ -7,9 +7,9 @@ import pytest
 from tests.conftest import DISHES, RESTAURANTS, find_dish, mcp_client
 from twiggy import guardrails as g
 from twiggy.guardrails import CANONICAL_ALLERGENS
-from twiggy.mcp.groups import FOOD_QUERY_TOOLS, USER_INFO_TOOLS
+from twiggy.mcp.groups import FOOD_QUERY_TOOLS, GROUP_ORDER_TOOLS, USER_INFO_TOOLS
 
-TOOLS = FOOD_QUERY_TOOLS | USER_INFO_TOOLS
+TOOLS = FOOD_QUERY_TOOLS | USER_INFO_TOOLS | GROUP_ORDER_TOOLS
 INJECTED = ["R007", "R023", "R041", "R058", "R077", "R096", "R111", "R118"]
 BY_ID = {d["id"]: d for d in DISHES}
 

@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Awaitable, Callable
 
 import mcp_types
 from fastmcp import Context
 from fastmcp.exceptions import ToolError
 
 from twiggy.db import run_tx
+from twiggy.models import Confirmation
 from twiggy.services import orders
 
 _KEY = "approve"
@@ -30,7 +32,10 @@ def supports_popup(ctx: Context) -> bool:
 
 
 async def ask_or_check(
-    ctx: Context, user_id: uuid.UUID, confirmation_id: str
+    ctx: Context,
+    user_id: uuid.UUID,
+    confirmation_id: str,
+    check: Callable[..., Awaitable[Confirmation]] = orders.check_confirmation,
 ) -> mcp_types.InputRequiredResult | None:
     """None when the user approved; the question on the first round; raises on a "no"."""
     answers = ctx.input_responses
@@ -48,7 +53,7 @@ async def ask_or_check(
 
     # Fail on a stale or invalid preview before bothering the user.
     async def op(s):
-        return await orders.check_confirmation(s, user_id, confirmation_id)
+        return await check(s, user_id, confirmation_id)
 
     conf = await run_tx(op)
     snap = conf.snapshot

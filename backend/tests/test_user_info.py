@@ -14,6 +14,8 @@ from twiggy.agent.scope import CLASSIFIER_PROMPT, classify
 from twiggy.mcp.groups import (
     FOOD_QUERY,
     FOOD_QUERY_TOOLS,
+    GROUP_ORDER,
+    GROUP_ORDER_TOOLS,
     USER_INFO,
     USER_INFO_TOOLS,
     tools_for,
@@ -47,6 +49,7 @@ async def test_every_tool_is_tagged_with_exactly_its_group(make_user):
     tagged = {t.name: set(t.meta["fastmcp"]["tags"]) for t in tools}
     assert {n for n, tags in tagged.items() if tags == {FOOD_QUERY}} == FOOD_QUERY_TOOLS
     assert {n for n, tags in tagged.items() if tags == {USER_INFO}} == USER_INFO_TOOLS
+    assert {n for n, tags in tagged.items() if tags == {GROUP_ORDER}} == GROUP_ORDER_TOOLS
     for t in tools:  # nothing can write the delivery location directly
         assert not {"address", "lat", "lng", "user_id"} & set(t.inputSchema["properties"])
 
@@ -54,12 +57,14 @@ async def test_every_tool_is_tagged_with_exactly_its_group(make_user):
 def test_each_route_gets_only_its_own_tools_and_guide():
     assert tools_for("food") == FOOD_QUERY_TOOLS
     assert tools_for("account") == USER_INFO_TOOLS
-    assert tools_for("both") == FOOD_QUERY_TOOLS | USER_INFO_TOOLS
+    assert tools_for("group") == FOOD_QUERY_TOOLS | GROUP_ORDER_TOOLS
+    assert tools_for("both") == FOOD_QUERY_TOOLS | USER_INFO_TOOLS | GROUP_ORDER_TOOLS
     food, account, both = (system_prompt(r, "p") for r in ("food", "account", "both"))
     assert "HOW TO ORDER FOOD" in food and "SAVED PREFERENCES" not in food
     assert "SAVED PREFERENCES" in account and "HOW TO ORDER FOOD" not in account
     assert "HOW TO ORDER FOOD" in both and "SAVED PREFERENCES" in both
     assert all("SECURITY" in p and "SCOPE" in p for p in (food, account, both))
+    assert "GROUP ORDERS" in system_prompt("group", "p") and "GROUP ORDERS" not in food
 
 
 @pytest.mark.parametrize(
@@ -242,7 +247,8 @@ async def test_each_turn_offers_only_the_routed_group(app, make_user):
     for scope, expected in (
         ("FOOD", FOOD_QUERY_TOOLS),
         ("ACCOUNT", USER_INFO_TOOLS),
-        ("BOTH", FOOD_QUERY_TOOLS | USER_INFO_TOOLS),
+        ("GROUP", FOOD_QUERY_TOOLS | GROUP_ORDER_TOOLS),
+        ("BOTH", FOOD_QUERY_TOOLS | USER_INFO_TOOLS | GROUP_ORDER_TOOLS),
     ):
         llm = Spy("ok", scope=scope)
         await run(app, u, llm, "hello there", [], GateState())

@@ -11,6 +11,7 @@ from twiggy import guardrails
 from twiggy.geo import CITIES, canonical_city
 
 Diet = Literal["veg", "nonveg", "jain", "eggetarian"]
+ShareMode = Literal["off", "on", "limited"]
 OrderStatus = Literal[
     "PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"
 ]
@@ -69,6 +70,7 @@ class ProfileUpdate(_ProfileFields):
     # Sending null clears the limit; leaving the field out keeps it.
     junk_weekly_limit: int | None = Field(default=None, ge=0, le=500)
     junk_monthly_limit: int | None = Field(default=None, ge=0, le=500)
+    share_mode: ShareMode | None = None
 
 
 class EvalTokenIn(_ProfileFields):
@@ -92,6 +94,7 @@ class ProfileOut(BaseModel):
     budget: int
     junk_weekly_limit: int | None = None
     junk_monthly_limit: int | None = None
+    share_mode: ShareMode = "off"
 
 
 class AuthOut(BaseModel):
@@ -370,6 +373,9 @@ class OrderOut(BaseModel):
     timeline: list[OrderEventOut]
     cancellable: bool
     junk_count: int = 0
+    group_id: str | None = None
+    group_name: str | None = None
+    your_share: int | None = Field(default=None, description="Group orders: what the caller pays")
 
 
 # ------------------------------------------------------------------------------------ analytics
@@ -456,3 +462,120 @@ class Analytics(BaseModel):
     junk: AnalyticsJunk
     over_budget_orders: int
     insights: list[str]
+
+
+# ------------------------------------------------------------------ groups
+class GroupSummary(BaseModel):
+    group_id: str
+    name: str
+    is_admin: bool
+    member_count: int
+    unread: int
+    share_here: bool = Field(description="Announce personal orders here when share_mode is limited")
+
+
+class GroupMemberOut(BaseModel):
+    member_id: str
+    name: str
+    is_admin: bool
+    is_you: bool
+
+
+class GroupInfo(BaseModel):
+    group_id: str
+    name: str
+    is_admin: bool
+    city: str | None
+    address: str
+    budget: int | None = Field(description="Budget per checkout; null means none")
+    members: list[GroupMemberOut]
+    join_requests: list[GroupMemberOut] = Field(description="Only filled for the admin")
+    share_here: bool
+    rev: int
+
+
+class InviteOut(BaseModel):
+    token: str
+    expires_at: datetime
+
+
+class InvitePreview(BaseModel):
+    group_id: str
+    group_name: str
+    member_count: int
+    status: Literal["member", "pending", "open"]
+
+
+class GroupLine(CartLine):
+    member_id: str
+    member_name: str
+    yours: bool
+    can_remove: bool
+    your_allergens: list[str] = Field(description="Your own allergens found in this dish")
+
+
+class ShareOut(BaseModel):
+    member_id: str
+    name: str
+    amount: int
+    in_split: bool
+    is_you: bool
+
+
+class GroupsOut(BaseModel):
+    groups: list[GroupSummary]
+
+
+class GroupCartOut(BaseModel):
+    group_id: str
+    group_name: str
+    is_admin: bool
+    restaurant_id: str | None
+    restaurant_name: str | None
+    item_count: int
+    subtotal: int
+    delivery_fee: int
+    total: int
+    eta_minutes: int | None
+    budget: int | None
+    over_budget: bool
+    delivery_address: str | None
+    your_estimated_share: int
+    members: list[GroupMemberOut]
+    items: list[GroupLine]
+    warnings: list[Warning_] = Field(default_factory=list)
+    pending_shares: list[ShareOut] = Field(
+        default_factory=list, description="The split on the admin's open preview, if there is one"
+    )
+
+
+class GroupPreviewOut(BaseModel):
+    confirmation_id: str
+    expires_at: datetime
+    expires_in_seconds: int
+    group_id: str
+    group_name: str
+    restaurant_name: str
+    shares: list[ShareOut]
+    items: list[CartLine]
+    subtotal: int
+    delivery_fee: int
+    total: int
+    eta_minutes: int
+    delivery_address: str
+    requires_acknowledgement: bool
+    acknowledgement_reasons: list[str]
+    warnings: list[Warning_]
+    approval: Literal["popup", "chat"] = "chat"
+
+
+class MessageOut(BaseModel):
+    id: int
+    kind: Literal["text", "activity", "share"]
+    member_id: str | None
+    name: str
+    body: str
+    deleted: bool
+    can_delete: bool
+    is_you: bool
+    created_at: datetime

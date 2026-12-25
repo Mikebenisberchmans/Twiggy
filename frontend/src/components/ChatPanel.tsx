@@ -4,6 +4,7 @@ import type { ChatItem, Preview, ToolTrace } from '../types'
 import { OrderTracker } from './OrderTracker'
 
 const CART_TOOLS = new Set(['add_to_cart', 'place_order', 'cancel_order', 'preview_order'])
+const PREVIEW_TOOLS = new Set(['preview_order', 'preview_group_order'])
 const SUGGESTIONS = [
   'order something spicy under ₹300 that arrives in 30 minutes, no peanuts',
   'a light lunch',
@@ -38,8 +39,8 @@ function fromSaved(msgs: SavedMessage[], awaiting: boolean): ChatItem[] {
           },
   )
   if (awaiting) {
-    const last = [...msgs].reverse().find((m) => m.role === 'tool' && m.name === 'preview_order' && m.ok)
-    if (last?.data) items.push({ kind: 'preview', preview: last.data as unknown as Preview, resolved: false })
+    const last = [...msgs].reverse().find((m) => m.role === 'tool' && PREVIEW_TOOLS.has(m.name ?? '') && m.ok)
+    if (Array.isArray(last?.data?.items)) items.push({ kind: 'preview', preview: last!.data as unknown as Preview, resolved: false })
   }
   return items
 }
@@ -119,7 +120,7 @@ export function ChatPanel({
                 ? { ...it, trace: { ...it.trace, status: ok ? ('ok' as const) : ('error' as const), data } }
                 : it,
             )
-            if (ok && e.name === 'preview_order')
+            if (ok && PREVIEW_TOOLS.has(e.name as string))
               return [
                 ...next.map((it) => (it.kind === 'preview' ? { ...it, resolved: true } : it)),
                 { kind: 'preview', preview: data as unknown as Preview, resolved: false },
@@ -263,7 +264,9 @@ function Item({
       return (
         <div className={`msg card-msg preview ${item.resolved ? 'resolved' : ''}`}>
           <div className="row between">
-            <strong>Order preview · {p.restaurant_name}</strong>
+            <strong>
+              {p.group_name ? `Group order preview · ${p.group_name}` : 'Order preview'} · {p.restaurant_name}
+            </strong>
             <span className="muted small">ETA ~{p.eta_minutes} min</span>
           </div>
           <ul className="lines">
@@ -275,6 +278,9 @@ function Item({
             ))}
           </ul>
           <div className="totals"><span>Total</span><strong>₹{p.total}</strong></div>
+          {p.shares && (
+            <div className="small">Each pays: {p.shares.map((s) => `${s.is_you ? 'You' : s.name} ₹${s.amount}`).join(', ')}</div>
+          )}
           <div className="muted small">Deliver to: {p.delivery_address}</div>
           {p.junk && (p.junk.week_limit != null || p.junk.month_limit != null || p.junk.this_order > 0) && (
             <div className="muted small">

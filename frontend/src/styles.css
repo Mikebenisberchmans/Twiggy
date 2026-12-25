@@ -118,3 +118,31 @@ label { display: grid; gap: .3rem; font-size: .85rem; color: var(--muted); }
 .shares .meter { flex: 1; margin: 0; }
 .share-n { min-width: 2rem; text-align: right; font-size: .85rem; }
 @media (max-width: 720px) { .dash-inner > .dash-block { grid-column: 1 / -1; } }
+
+/* groups */
+.groups { flex: 1; min-height: 0; display: grid; grid-template-columns: 320px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 1rem; padding: 1rem; }
+.group-list { overflow-y: auto; }
+.group-names { list-style: none; margin: .75rem 0 0; padding: 0; display: grid; gap: .35rem; }
+.group-names button { width: 100%; display: flex; gap: .5rem; align-items: center; text-align: left; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: .6rem .75rem; font: inherit; cursor: pointer; }
+.group-names button.on { border-color: var(--brand); background: #fff4ec; }
+.group-names .grow { min-width: 0; overflow-wrap: anywhere; }
+.group-page { display: flex; flex-direction: column; min-height: 0; }
+.group-body { flex: 1; overflow-y: auto; padding: 1rem; }
+.group-body h4 { margin: 1rem 0 .3rem; }
+.group-body .msg { max-width: 100%; margin-bottom: .6rem; }
+.group-error { padding: 0 1rem; }
+.contribution { margin-top: .5rem; }
+.checkout { border: 1px solid var(--line); border-radius: 10px; margin: .75rem 0; display: grid; gap: .5rem; }
+.checkout .link { justify-self: start; padding: 0; }
+.ticks { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
+.ticks label, .tick { display: flex; align-items: center; gap: .4rem; color: var(--ink); }
+.ticks input, .tick input { width: auto; }
+.tick { margin: 1rem 0; }
+.settings { display: grid; gap: .6rem; max-width: 420px; }
+.notice { align-self: center; text-align: center; }
+.notice.shared { background: #fff4e0; border-radius: 8px; padding: .3rem .6rem; }
+.who { opacity: .75; }
+.link.small { font-size: .75rem; }
+.msg.user .link { color: #fff; }
+.badge { margin-left: .35rem; }
+@media (max-width: 860px) { .groups { grid-template-columns: 1fr; grid-template-rows: none; overflow-y: auto; } .group-page { min-height: 70vh; } }

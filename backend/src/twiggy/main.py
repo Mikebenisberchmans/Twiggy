@@ -15,6 +15,7 @@ from fastmcp.utilities.lifespan import combine_lifespans
 from sqlalchemy import text
 
 from twiggy import __version__, db
+from twiggy.api.groups import router as groups_router
 from twiggy.api.routes import router
 from twiggy.config import get_settings
 from twiggy.errors import DomainError
@@ -81,6 +82,7 @@ def create_app() -> FastAPI:
         return {"status": "ok", "version": __version__}
 
     app.include_router(router)
+    app.include_router(groups_router)
     app.include_router(_genie_router())
     app.mount("/", mcp_app)  # serves /mcp; mounted last so REST routes win
     return app
