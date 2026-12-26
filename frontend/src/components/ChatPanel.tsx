@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, streamSSE, type SseEvent } from '../api'
-import type { ChatItem, Preview, ToolTrace } from '../types'
+import type { ChatItem, Preview, ToolTrace, VoicePrefs } from '../types'
+import { LiveSpeech, type LiveHandle } from './LiveSpeech'
 import { OrderTracker } from './OrderTracker'
 
 const CART_TOOLS = new Set(['add_to_cart', 'place_order', 'cancel_order', 'preview_order'])
@@ -46,12 +47,21 @@ function fromSaved(msgs: SavedMessage[], awaiting: boolean): ChatItem[] {
 }
 
 export function ChatPanel({
+  prefs,
+  live,
+  onExitLive,
+  onOpenSession,
   cartEdits,
   onTurnDone,
   onCartMayHaveChanged,
   onOrderPlaced,
   onProfileMayHaveChanged,
 }: {
+  prefs: VoicePrefs
+  /** Voice mode: show the mic bar and read replies aloud. */
+  live: boolean
+  onExitLive: () => void
+  onOpenSession: (sessionId: string) => void
   /** Counts cart changes made outside the chat; any open preview is then out of date. */
   cartEdits: number
   onTurnDone: (sessionId: string | null) => void
@@ -64,6 +74,20 @@ export function ChatPanel({
   const [busy, setBusy] = useState(false)
   const sessionRef = useRef<string | null>(localStorage.getItem('twiggy_session'))
   const bottomRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const liveRef = useRef<LiveHandle>(null)
+  const request = useRef<AbortController | null>(null)
+  const [history, setHistory] = useState<{ id: string; title: string }[]>([])
+  const [finished, setFinished] = useState(0)
+
+  // A reply still streaming into a closed chat must not touch the new one. The server saves it anyway.
+  useEffect(() => () => request.current?.abort(), [])
+
+  useEffect(() => {
+    api<{ id: string; title: string }[]>('/api/chat/sessions')
+      .then((rows) => setHistory(Array.isArray(rows) ? rows : []))
+      .catch(() => undefined)
+  }, [finished])
   const [seenEdits, setSeenEdits] = useState(cartEdits)
   if (seenEdits !== cartEdits) {
     // Adjusted during render (not in an effect): the cart changed, so old previews are stale.
@@ -157,23 +181,54 @@ export function ChatPanel({
   )
 
   const send = useCallback(
-    async (text: string, action?: 'confirm') => {
-      if (busy || (!text.trim() && !action)) return
+    async (text: string, action?: 'confirm', voice = false): Promise<string | null> => {
+      if (busy || (!text.trim() && !action)) return null
       setBusy(true)
       setItems((prev) => [
         ...prev.map((it) => (it.kind === 'preview' && action ? { ...it, resolved: true } : it)),
         { kind: 'user', text: action ? 'Yes, place the order' : text },
       ])
+      const ctl = (request.current = new AbortController())
+      let reply = ''
+      let failed = false
+      const json = {
+        message: text,
+        session_id: sessionRef.current,
+        action,
+        language: prefs.language,
+        input_mode: voice ? 'voice' : 'text',
+        live,
+      }
       try {
-        await streamSSE('/api/chat', { method: 'POST', json: { message: text, session_id: sessionRef.current, action } }, handle)
+        await streamSSE(
+          '/api/chat',
+          { method: 'POST', json },
+          (e) => {
+            if (ctl.signal.aborted) return
+            if (e.type === 'text') reply += e.delta as string
+            if (e.type === 'text_break') reply += ' '
+            if (e.type === 'error') failed = true
+            handle(e)
+          },
+          ctl.signal,
+        )
       } catch (err) {
-        setItems((prev) => [...prev, { kind: 'error', text: err instanceof Error ? err.message : 'Connection lost' }])
+        failed = true
+        if (!ctl.signal.aborted)
+          setItems((prev) => [...prev, { kind: 'error', text: err instanceof Error ? err.message : 'Connection lost' }])
       } finally {
         setBusy(false)
+        setFinished((n) => n + 1)
       }
+      return failed ? null : reply
     },
-    [busy, handle],
+    [busy, handle, live, prefs.language],
   )
+
+  async function confirmOrder() {
+    const reply = await send('', 'confirm')
+    if (reply) liveRef.current?.speak(reply)
+  }
 
   function newChat() {
     sessionRef.current = null
@@ -186,7 +241,23 @@ export function ChatPanel({
     <section className="card chat">
       <div className="chat-head">
         <h3>💬 Genie</h3>
-        <button className="btn ghost small" onClick={newChat} disabled={busy}>New chat</button>
+        <div className="chat-actions">
+          {history.length > 0 && (
+            <select
+              aria-label="Chat history"
+              className="history"
+              value=""
+              disabled={busy}
+              onChange={(e) => onOpenSession(e.target.value)}
+            >
+              <option value="" disabled>History</option>
+              {history.map((h) => (
+                <option key={h.id} value={h.id}>{h.title}</option>
+              ))}
+            </select>
+          )}
+          <button className="btn ghost small" onClick={newChat} disabled={busy}>New chat</button>
+        </div>
       </div>
       <div className="messages">
         {items.length === 0 && (
@@ -200,11 +271,24 @@ export function ChatPanel({
           </div>
         )}
         {items.map((it, i) => (
-          <Item key={i} item={it} busy={busy} onConfirm={() => send('', 'confirm')} onChange={() => setInput('Change: ')} />
+          <Item key={i} item={it} busy={busy} onConfirm={confirmOrder} onChange={() => setInput('Change: ')} />
         ))}
         {busy && <div className="typing muted small">Genie is working…</div>}
         <div ref={bottomRef} />
       </div>
+      {live && (
+        <LiveSpeech
+          ref={liveRef}
+          prefs={prefs}
+          busy={busy}
+          onUtterance={(text) => send(text, undefined, true)}
+          onEdit={(text) => {
+            setInput(text)
+            inputRef.current?.focus()
+          }}
+          onExit={onExitLive}
+        />
+      )}
       <form
         className="composer"
         onSubmit={(e) => {
@@ -215,6 +299,7 @@ export function ChatPanel({
         }}
       >
         <input
+          ref={inputRef}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           placeholder="e.g. paneer biryani under ₹300, no dairy"

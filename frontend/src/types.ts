@@ -19,6 +19,11 @@ export interface Profile {
   budget: number
   junk_weekly_limit: number | null
   junk_monthly_limit: number | null
+  language?: Language
+  tts_voice?: string
+  tts_normalize?: boolean
+  english_stt?: EnglishStt
+  voice_onboarded?: boolean
   share_mode: ShareMode
 }
 
@@ -276,4 +281,13 @@ export interface MenuSearch {
 export interface Menu {
   restaurant: { id: string; name: string }
   dishes: { id: string; name: string; price: number; spice_level: number; allergens: string[] }[]
+}
+
+export type Language = 'english' | 'hinglish'
+export type EnglishStt = 'browser' | 'server'
+export interface VoicePrefs {
+  language: Language
+  tts_voice: string
+  tts_normalize: boolean
+  english_stt: EnglishStt
 }

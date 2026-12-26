@@ -319,8 +319,7 @@ sanitised on the way out, so the injection handling is visible in the data rathe
 
 ## Extending (bonus candidates)
 
-Preference memory and suggestions are built (see above). Group orders are built (below). Voice can sit on the existing SSE chat using the browser Web
-Speech API.
+Preference memory and suggestions are built (see above). Group orders are built (below). Voice is built (see *Voice infrastructure and hosting decision*).
 
 ## Group orders
 
@@ -332,3 +331,69 @@ Speech API.
   `services/history.py` is the one place analytics and favourites read orders from, so nobody is charged for the group.
 * The Genie gate treats `place_group_order` like `place_order`. No tool returns chat messages: they are other people's
   free text and must not reach a model that can order.
+
+## Voice infrastructure and hosting decision
+
+### Why Hugging Face
+
+The STT and TTS stack was first prepared for **Modal GPU** and hosting it there was attempted (scripts, including
+`maya_voice_modal.py`, which bundled both in one Modal app, are in the local `voice/` folder; it is git-ignored on
+purpose and so is not in this repository). Modal billing was blocked by **payment/card issues**, so it could not be
+hosted there. With no other GPU host available, both services moved to **Hugging Face Spaces (ZeroGPU)** as the
+interim backend.
+
+The `voice/` ignore rule matches a folder of that name at any depth, so application code lives in `speech/`.
+
+### Pipeline
+
+```
+mic ─► browser: 16 kHz mono WAV ─► POST /api/voice/transcribe ─► STT Space ─► text
+text ─► POST /api/chat (language, input_mode=voice, live) ─► Genie ─► reply shown in chat
+reply ─► POST /api/voice/synthesize ─► sanitise + chunk ─► TTS Space ─► SSE of PCM ─► Web Audio
+```
+
+In English mode the browser's speech recogniser is used first, when present, instead of the STT Space. It saves
+quota, but the browser vendor may receive the audio. The STT Space is fixed to `language="Hindi"` and the model was
+only evaluated on Hindi and Hindi-English, so English-only accuracy there is unknown.
+
+### Endpoints
+
+| App route (bearer auth) | Upstream | Contract |
+|---|---|---|
+| `GET /api/voice/config` | none | provider, languages, defaults, 20 voices with language group |
+| `POST /api/voice/warmup` | TTS `/warmup` | only on entering Live Speech Mode; repeats within 5 min are skipped |
+| `POST /api/voice/transcribe?language=` | STT `/transcribe(audio_path, style="mixed")` | body is PCM16 WAV, at most 30 s; returns `{text}` |
+| `POST /api/voice/synthesize` | TTS `/speak_stream(text, lang, voice, normalize, seed, randomize)` | SSE: `audio` (base64 PCM16, 24 kHz mono), `done`, `error {code, message}` |
+| `POST /api/voice/preview` | same | fixed sentence, cached in memory per voice and language |
+
+`english` maps to `lang="en"`, `hinglish` to `lang="hi"`. Hinglish replies are written in Roman script. Markdown,
+code, URLs and emojis are removed from spoken text only. Chunks are at most 1200 characters and replies under three
+words are not spoken. Errors are mapped to `VOICE_QUOTA_EXCEEDED`, `VOICE_BUSY`, `VOICE_TIMEOUT`, `VOICE_AUTH`,
+`VOICE_BAD_RESPONSE` or `VOICE_UNAVAILABLE`; host error text is logged and never sent to the browser.
+
+### Consent by voice
+
+Speech can be misheard, so a spoken "yes" never places an order (the **Confirm order** button does) and never
+loosens a saved diet, allergy or budget setting (typed "yes" does). A spoken "no" is honoured. A spoken yes can still
+agree to replace the cart with one from another restaurant.
+
+### ZeroGPU constraints
+
+* Daily GPU quota is per account: 5 minutes free, 40 minutes PRO. Every app user shares the `HF_TOKEN` owner's quota.
+* A TTS cold start takes about 48 s. The TTS Space books 90 s for a warmup and about 60 to 120 s per generation; a
+  request needs that much quota left to start, although only time used is charged.
+* One GPU request at a time per backend process (the TTS Space has one seat). Waiting callers get `VOICE_BUSY`.
+* Stopping playback cancels the Gradio job; releasing the GPU on the Space is best-effort.
+* Push-to-talk only. There is no hands-free mode, to protect the free quota.
+
+### Swapping the host
+
+`speech/provider.py` defines `warmup`, `transcribe` and `synthesize`. To return to Modal or use another GPU host,
+add one class that implements them (yielding 24 kHz PCM16), return it from `get_provider()` for a new
+`VOICE_PROVIDER` value and set its settings. Routes and frontend do not change. A Modal adapter is not written yet.
+
+### Checking the live Spaces
+
+Endpoint names and parameters were read from each Space's `app.py`; the adapter was tested against local Gradio
+stand-ins, not the live Spaces. With `HF_TOKEN` set, run `uv run python scripts/check_spaces.py` in `backend/`.
+

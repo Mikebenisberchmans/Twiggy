@@ -3,6 +3,8 @@ import { api, ApiError, tokenStore } from '../api'
 import type { Diet, Favourites, GroupSummary, Profile, ShareMode } from '../types'
 import { AllergenPicker, CITIES } from './AuthPage'
 import { FavouriteList } from './FavouriteList'
+import { voicePrefs } from '../speech/prefs'
+import { VoiceSettings } from './VoiceSettings'
 
 export function ProfileDialog({
   profile,
@@ -23,6 +25,7 @@ export function ProfileDialog({
   const [shareMode, setShareMode] = useState<ShareMode>(profile.share_mode ?? 'off')
   const [groups, setGroups] = useState<GroupSummary[]>([])
   const [error, setError] = useState('')
+  const [voice, setVoice] = useState(voicePrefs(profile))
   const [favourites, setFavourites] = useState<Favourites | null>(null)
 
   useEffect(() => {
@@ -40,6 +43,7 @@ export function ProfileDialog({
         junk_weekly_limit: weekly === '' ? null : Number(weekly),
         junk_monthly_limit: monthly === '' ? null : Number(monthly),
         share_mode: shareMode,
+        ...voice,
       } }))
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Failed to save')
@@ -113,6 +117,8 @@ export function ProfileDialog({
               ))}
             </div>
           ))}
+        <h3>Language and voice</h3>
+        <VoiceSettings value={voice} onChange={setVoice} />
         {favourites && (
           <div>
             <div className="muted small">Favourites, learned from your orders</div>

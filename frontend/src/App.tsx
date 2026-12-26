@@ -9,6 +9,8 @@ import { JoinDialog } from './components/groups/JoinDialog'
 import { OrdersPanel } from './components/OrdersPanel'
 import { ProfileDialog } from './components/ProfileDialog'
 import { SuggestionsPanel } from './components/SuggestionsPanel'
+import { VoiceOnboarding } from './components/VoiceOnboarding'
+import { voicePrefs } from './speech/prefs'
 import type { Cart, Profile } from './types'
 
 export default function App() {
@@ -23,6 +25,8 @@ export default function App() {
   const [showDashboard, setShowDashboard] = useState(false)
   const [showGroups, setShowGroups] = useState(false)
   const [openGroup, setOpenGroup] = useState<string | null>(null)
+  const [chatKey, setChatKey] = useState(0) // a new key is a freshly mounted chat
+  const [live, setLive] = useState(false)
   // Kept in the address bar until dealt with, so it survives logging in or signing up.
   const [invite, setInvite] = useState(() => new URLSearchParams(window.location.search).get('invite'))
 
@@ -56,6 +60,18 @@ export default function App() {
     }
   }, [])
 
+  /** Show one saved chat, or a brand-new one for null. */
+  const openChat = (sessionId: string | null, voice: boolean) => {
+    if (sessionId) localStorage.setItem('twiggy_session', sessionId)
+    else localStorage.removeItem('twiggy_session')
+    setChatSession(sessionId)
+    setLive(voice)
+    setChatKey((k) => k + 1)
+    setShowDashboard(false)
+    setShowGroups(false)
+    void refreshCart()
+  }
+
   useEffect(() => {
     if (!tokenStore.get()) return
     api<Profile>('/api/me')
@@ -72,6 +88,7 @@ export default function App() {
       setProfile(null)
       setShowDashboard(false)
       setShowGroups(false)
+      setLive(false)
     }
     window.addEventListener('twiggy:logout', onLogout)
     return () => window.removeEventListener('twiggy:logout', onLogout)
@@ -96,6 +113,9 @@ export default function App() {
           <span className="logo">🌿</span> Twiggy <span className="muted">· Genie</span>
         </div>
         <div className="topbar-right">
+          <button className={`chip live-chip ${live ? 'on' : ''}`} onClick={() => openChat(null, true)}>
+            🎙️ Live Speech Mode
+          </button>
           <button
             className={`chip ${showGroups ? 'on' : ''}`}
             aria-pressed={showGroups}
@@ -132,6 +152,7 @@ export default function App() {
               setShowDashboard(false)
               setShowGroups(false)
               setOpenGroup(null)
+              setLive(false)
             }}
           >
             Log out
@@ -163,6 +184,11 @@ export default function App() {
           }}
         />
         <ChatPanel
+          key={chatKey}
+          prefs={voicePrefs(profile)}
+          live={live}
+          onExitLive={() => setLive(false)}
+          onOpenSession={(id) => openChat(id, false)}
           cartEdits={panelAdds}
           onTurnDone={onTurnDone}
           onCartMayHaveChanged={refreshCart}
@@ -174,6 +200,7 @@ export default function App() {
           <OrdersPanel version={ordersVersion} />
         </aside>
       </main>
+      {profile.voice_onboarded === false && <VoiceOnboarding profile={profile} onDone={setProfile} />}
       {invite && (
         <JoinDialog
           token={invite}
