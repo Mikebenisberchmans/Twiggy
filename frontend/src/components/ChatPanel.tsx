@@ -272,9 +272,16 @@ export function ChatPanel({
             </div>
           </div>
         )}
-        {items.map((it, i) => (
-          <Item key={i} item={it} busy={busy} onConfirm={confirmOrder} onChange={() => setInput('Change: ')} />
-        ))}
+        {items.map((it, i) => {
+          if (it.kind !== 'tool') return <Item key={i} item={it} busy={busy} onConfirm={confirmOrder} onChange={() => setInput('Change: ')} />
+          // One strip per turn, drawn where that turn's latest call is.
+          let end = items.findIndex((x, j) => j > i && x.kind === 'user')
+          if (end < 0) end = items.length
+          if (items.slice(i + 1, end).some((x) => x.kind === 'tool')) return null
+          let start = i
+          while (start > 0 && items[start - 1].kind !== 'user') start--
+          return <ToolStrip key={i} traces={items.slice(start, i + 1).flatMap((x) => (x.kind === 'tool' ? [x.trace] : []))} />
+        })}
         {busy && <div className="typing muted small">Genie is working…</div>}
         <div ref={bottomRef} />
       </div>
@@ -339,7 +346,7 @@ function Item({
     case 'error':
       return <div className="msg error">{item.text}</div>
     case 'tool':
-      return <ToolRow trace={item.trace} />
+      return null
     case 'order':
       return (
         <div className="msg card-msg">
@@ -407,6 +414,22 @@ function ToolRow({ trace }: { trace: ToolTrace }) {
       </summary>
       <pre>{JSON.stringify(trace.data ?? trace.args, null, 2).slice(0, 4000)}</pre>
     </details>
+  )
+}
+
+/** Shows only the call in progress (or the last one); the rest open on request. */
+function ToolStrip({ traces }: { traces: ToolTrace[] }) {
+  const [open, setOpen] = useState(false)
+  const current = traces.findLast((t) => t.status === 'running') ?? traces[traces.length - 1]
+  return (
+    <div className="tool-strip">
+      {open ? traces.map((t) => <ToolRow key={t.id} trace={t} />) : <ToolRow key={current.id} trace={current} />}
+      {traces.length > 1 && (
+        <button type="button" className="link small" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? 'Show less' : `Show all ${traces.length} steps`}
+        </button>
+      )}
+    </div>
   )
 }
 

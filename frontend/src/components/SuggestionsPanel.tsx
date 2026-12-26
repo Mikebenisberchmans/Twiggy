@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, ApiError } from '../api'
+import { SUITS, useWeather } from '../weather'
 import { FavouriteList } from './FavouriteList'
 import type { DayType, OverallSuggestions, QuerySuggestions, SuggestedDish } from '../types'
 
@@ -12,7 +13,9 @@ export function SuggestionsPanel({
   cartDishIds,
   onAdded,
   onFresh,
+  city = '',
 }: {
+  city?: string
   /** Called when a new search has dishes to show. */
   onFresh?: () => void
   sessionId: string | null
@@ -73,12 +76,18 @@ export function SuggestionsPanel({
     }
   }, [sessionId, turn, refreshKey, onFresh])
 
+  const weather = useWeather(city)
+  const all = overall ? [...overall.usuals, ...overall.from_favourites, ...overall.top_rated] : []
+  const forWeather = weather
+    ? [...new Map(all.filter((d) => SUITS[weather.climate].test(d.name)).map((d) => [d.dish_id, d])).values()]
+    : []
+
   const row = (d: SuggestedDish) => (
     <DishRow key={d.dish_id} dish={d} inCart={cartDishIds.has(d.dish_id)} onAdded={onAdded} />
   )
 
   return (
-    <aside className="card suggest" aria-label="Suggestions">
+    <aside className="card suggest" data-climate={weather?.climate} aria-label="Suggestions">
       <div className="tabs" role="tablist">
         <button role="tab" aria-selected={tab === 'overall'} onClick={() => setTab('overall')}>
           For you
@@ -91,6 +100,18 @@ export function SuggestionsPanel({
         {tab === 'overall' ? (
           <>
             {failed.overall && <p className="error">Couldn't load suggestions. Reload to try again.</p>}
+            {weather && (
+              <section className="weather">
+                <h4>
+                  {weather.climate === 'hot' ? 'Hot' : weather.climate === 'chill' ? 'Chilly' : 'Mild'} in {city}, {weather.temp}°C
+                </h4>
+                {forWeather.length ? (
+                  <ul className="dishes">{forWeather.map(row)}</ul>
+                ) : (
+                  <p className="muted small">None of your suggestions match this weather yet.</p>
+                )}
+              </section>
+            )}
             {overall ? (
               <Overall data={overall} onDay={setDay} row={row} />
             ) : (
@@ -137,29 +158,31 @@ function Overall({
           : `${pref.order_count} ${data.day_type} order${pref.order_count > 1 ? 's' : ''}, mostly ${pref.top_cuisines.join(', ')}, about ₹${pref.average_total} each.`}
       </p>
       {data.usuals.length > 0 && (
-        <>
+        <section>
           <h4>Your {data.day_type} usuals</h4>
           <ul className="dishes">{data.usuals.map(row)}</ul>
-        </>
+        </section>
       )}
       {(data.favourites.restaurants.length > 0 || data.favourites.dishes.length > 0) && (
-        <>
+        <section>
           <h4>Your favourites</h4>
           <FavouriteList favourites={data.favourites} />
-        </>
+        </section>
       )}
       {data.from_favourites.length > 0 && (
-        <>
+        <section>
           <h4>Try next, based on your favourites</h4>
           <ul className="dishes">{data.from_favourites.map(row)}</ul>
-        </>
+        </section>
       )}
+      <section>
       <h4>Top rated for you</h4>
       {data.top_rated.length === 0 ? (
         <p className="muted small">Nothing open nearby fits your diet and budget right now.</p>
       ) : (
         <ul className="dishes">{data.top_rated.map(row)}</ul>
       )}
+      </section>
     </>
   )
 }

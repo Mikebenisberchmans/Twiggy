@@ -1,3 +1,4 @@
+import { getTheme, setTheme } from '../theme'
 import { useEffect, useState } from 'react'
 import { api, ApiError, tokenStore } from '../api'
 import type { Diet, Favourites, GroupSummary, Profile, ShareMode } from '../types'
@@ -55,6 +56,13 @@ export function ProfileDialog({
       <div className="card dialog" onClick={(e) => e.stopPropagation()}>
         <h2>Your profile</h2>
         <p className="muted">Genie and the server enforce these on every dish.</p>
+        <label>
+          Appearance
+          <select defaultValue={getTheme()} onChange={(e) => setTheme(e.target.value)}>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
         <label>
           Diet
           <select value={diet} onChange={(e) => setDiet(e.target.value as Diet)}>

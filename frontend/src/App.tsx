@@ -30,6 +30,7 @@ export default function App() {
   const [chatKey, setChatKey] = useState(0) // a new key is a freshly mounted chat
   const [live, setLive] = useState(false)
   const [sheet, setSheet] = useState(false)
+  const [basket, setBasket] = useState(false) // phones only
   const [fresh, setFresh] = useState(false)
   const onFresh = useCallback(() => setFresh(true), [])
   // Kept in the address bar until dealt with, so it survives logging in or signing up.
@@ -163,6 +164,9 @@ export default function App() {
           >
             <i aria-hidden="true">👥</i>Groups
           </button>
+          <button className="basket-tab" aria-pressed={basket} onClick={() => { setShowDashboard(false); setShowGroups(false); setBasket(!basket) }}>
+            <i aria-hidden="true">🧺</i>{basket ? 'Chat' : 'Basket'}
+          </button>
           <Pot
             fresh={fresh}
             onOpen={() => {
@@ -184,7 +188,7 @@ export default function App() {
       )}
       {showGroups && <GroupsView initialGroup={openGroup} onClose={closeGroups} />}
       {/* Hidden, not removed: a reply that is still streaming must survive a visit to the dashboard. */}
-      <main className="layout" hidden={showDashboard || showGroups}>
+      <main className={`layout ${basket ? 'basket' : ''}`} hidden={showDashboard || showGroups}>
         <ChatPanel
           key={chatKey}
           prefs={voicePrefs(profile)}
@@ -214,6 +218,7 @@ export default function App() {
         <div className="sheet-box" role="dialog" aria-label="Suggestions for you">
           <button className="btn ghost" onClick={() => setSheet(false)}>Close</button>
         <SuggestionsPanel
+          city={profile.city}
           onFresh={onFresh}
           sessionId={chatSession}
           turn={chatTurn}
