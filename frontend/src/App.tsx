@@ -6,6 +6,8 @@ import { ChatPanel } from './components/ChatPanel'
 import { Dashboard } from './components/Dashboard'
 import { GroupsView } from './components/groups/GroupsView'
 import { JoinDialog } from './components/groups/JoinDialog'
+import { Pot } from './components/Pot'
+import logo from './assets/logo.png'
 import { OrdersPanel } from './components/OrdersPanel'
 import { ProfileDialog } from './components/ProfileDialog'
 import { SuggestionsPanel } from './components/SuggestionsPanel'
@@ -27,6 +29,9 @@ export default function App() {
   const [openGroup, setOpenGroup] = useState<string | null>(null)
   const [chatKey, setChatKey] = useState(0) // a new key is a freshly mounted chat
   const [live, setLive] = useState(false)
+  const [sheet, setSheet] = useState(false)
+  const [fresh, setFresh] = useState(false)
+  const onFresh = useCallback(() => setFresh(true), [])
   // Kept in the address bar until dealt with, so it survives logging in or signing up.
   const [invite, setInvite] = useState(() => new URLSearchParams(window.location.search).get('invite'))
 
@@ -110,37 +115,9 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <div className="brand">
-          <span className="logo">🌿</span> Twiggy <span className="muted">· Genie</span>
+          <img src={logo} alt="" /> Twiggy · <span className="genie-name">Genie</span>
         </div>
         <div className="topbar-right">
-          <button className={`chip live-chip ${live ? 'on' : ''}`} onClick={() => openChat(null, true)}>
-            🎙️ Live Speech Mode
-          </button>
-          <button
-            className={`chip ${showGroups ? 'on' : ''}`}
-            aria-pressed={showGroups}
-            onClick={() => {
-              setShowDashboard(false)
-              if (showGroups) closeGroups()
-              else setShowGroups(true)
-            }}
-          >
-            👥 Groups
-          </button>
-          <button
-            className={`chip ${showDashboard ? 'on' : ''}`}
-            aria-pressed={showDashboard}
-            onClick={() => {
-              setShowGroups(false)
-              setShowDashboard((v) => !v)
-            }}
-          >
-            Dashboard
-          </button>
-          <button className="chip" onClick={() => setShowProfile(true)} title="Profile and diet">
-            {profile.name || profile.email} · {profile.diet} · {profile.city}
-            {profile.allergens.length > 0 && ` · no ${profile.allergens.join(', ')}`}
-          </button>
           <button
             className="btn ghost"
             onClick={() => {
@@ -159,6 +136,41 @@ export default function App() {
           </button>
         </div>
       </header>
+      <div className="shell">
+        <nav className="rail">
+          <button className="rail-me" onClick={() => setShowProfile(true)} title="Profile and diet">
+            <b>{(profile.name || profile.email)[0].toUpperCase()}</b>
+            {profile.name || 'Profile'}
+          </button>
+          <button
+            className={showDashboard ? 'on' : ''}
+            aria-pressed={showDashboard}
+            onClick={() => {
+              setShowGroups(false)
+              setShowDashboard((v) => !v)
+            }}
+          >
+            <i aria-hidden="true">▦</i>Dashboard
+          </button>
+          <button
+            className={showGroups ? 'on' : ''}
+            aria-pressed={showGroups}
+            onClick={() => {
+              setShowDashboard(false)
+              if (showGroups) closeGroups()
+              else setShowGroups(true)
+            }}
+          >
+            <i aria-hidden="true">👥</i>Groups
+          </button>
+          <Pot
+            fresh={fresh}
+            onOpen={() => {
+              setFresh(false)
+              setSheet(true)
+            }}
+          />
+        </nav>
       {showDashboard && (
         <Dashboard
           refreshKey={`${JSON.stringify(profile)}:${ordersVersion}`}
@@ -173,20 +185,11 @@ export default function App() {
       {showGroups && <GroupsView initialGroup={openGroup} onClose={closeGroups} />}
       {/* Hidden, not removed: a reply that is still streaming must survive a visit to the dashboard. */}
       <main className="layout" hidden={showDashboard || showGroups}>
-        <SuggestionsPanel
-          sessionId={chatSession}
-          turn={chatTurn}
-          refreshKey={`${JSON.stringify(profile)}:${ordersVersion}`}
-          cartDishIds={new Set(cart?.items.map((i) => i.dish_id))}
-          onAdded={() => {
-            setPanelAdds((n) => n + 1)
-            void refreshCart()
-          }}
-        />
         <ChatPanel
           key={chatKey}
           prefs={voicePrefs(profile)}
           live={live}
+          onVoice={() => openChat(null, true)}
           onExitLive={() => setLive(false)}
           onOpenSession={(id) => openChat(id, false)}
           cartEdits={panelAdds}
@@ -200,6 +203,29 @@ export default function App() {
           <OrdersPanel version={ordersVersion} />
         </aside>
       </main>
+      </div>
+      {/* Always mounted, so the pot knows when a search brings new dishes. */}
+      <div
+        className={`sheet ${sheet ? 'open' : ''}`}
+        inert={!sheet}
+        onClick={(e) => e.target === e.currentTarget && setSheet(false)}
+        onKeyDown={(e) => e.key === 'Escape' && setSheet(false)}
+      >
+        <div className="sheet-box" role="dialog" aria-label="Suggestions for you">
+          <button className="btn ghost" onClick={() => setSheet(false)}>Close</button>
+        <SuggestionsPanel
+          onFresh={onFresh}
+          sessionId={chatSession}
+          turn={chatTurn}
+          refreshKey={`${JSON.stringify(profile)}:${ordersVersion}`}
+          cartDishIds={new Set(cart?.items.map((i) => i.dish_id))}
+          onAdded={() => {
+            setPanelAdds((n) => n + 1)
+            void refreshCart()
+          }}
+        />
+        </div>
+      </div>
       {profile.voice_onboarded === false && <VoiceOnboarding profile={profile} onDone={setProfile} />}
       {invite && (
         <JoinDialog

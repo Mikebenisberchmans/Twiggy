@@ -11,7 +11,10 @@ export function SuggestionsPanel({
   refreshKey,
   cartDishIds,
   onAdded,
+  onFresh,
 }: {
+  /** Called when a new search has dishes to show. */
+  onFresh?: () => void
   sessionId: string | null
   /** Bumps when a chat turn finishes, i.e. when a new search may exist. */
   turn: number
@@ -54,7 +57,10 @@ export function SuggestionsPanel({
         setQuery(r)
         setFailed((f) => ({ ...f, query: false }))
         // Show the tab by itself when Genie has just searched for something new.
-        if (r?.key && r.key !== lastKey.current) setTab('query')
+        if (r?.key && r.key !== lastKey.current) {
+          setTab('query')
+          onFresh?.()
+        }
         lastKey.current = r?.key ?? null
       })
       .catch((e) => {
@@ -65,7 +71,7 @@ export function SuggestionsPanel({
     return () => {
       stale = true
     }
-  }, [sessionId, turn, refreshKey])
+  }, [sessionId, turn, refreshKey, onFresh])
 
   const row = (d: SuggestedDish) => (
     <DishRow key={d.dish_id} dish={d} inCart={cartDishIds.has(d.dish_id)} onAdded={onAdded} />

@@ -49,6 +49,7 @@ function fromSaved(msgs: SavedMessage[], awaiting: boolean): ChatItem[] {
 export function ChatPanel({
   prefs,
   live,
+  onVoice,
   onExitLive,
   onOpenSession,
   cartEdits,
@@ -60,6 +61,7 @@ export function ChatPanel({
   prefs: VoicePrefs
   /** Voice mode: show the mic bar and read replies aloud. */
   live: boolean
+  onVoice?: () => void
   onExitLive: () => void
   onOpenSession: (sessionId: string) => void
   /** Counts cart changes made outside the chat; any open preview is then out of date. */
@@ -238,9 +240,9 @@ export function ChatPanel({
   }
 
   return (
-    <section className="card chat">
+    <section className={`card chat ${live ? 'voice' : ''}`}>
       <div className="chat-head">
-        <h3>💬 Genie</h3>
+        <h3 className="genie-title">Genie</h3>
         <div className="chat-actions">
           {history.length > 0 && (
             <select
@@ -307,6 +309,7 @@ export function ChatPanel({
           disabled={busy}
           autoFocus
         />
+        <button type="button" className="mic-btn" aria-label="Live Speech Mode" onClick={onVoice}>🎙️</button>
         <button className="btn" disabled={busy || !input.trim()}>Send</button>
       </form>
     </section>

@@ -41,8 +41,14 @@ export function AuthPage({ onAuthed }: { onAuthed: (token: string, p: Profile) =
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
+  const [step, setStep] = useState(0)
+  const signup = mode === 'signup'
+  const STEPS = ['Account', 'Food', 'Delivery']
+
   async function submit(e: React.FormEvent) {
     e.preventDefault()
+    // Only the current step's fields are mounted, so the browser has just validated them.
+    if (signup && step < 2) return setStep(step + 1)
     setBusy(true)
     setError('')
     try {
@@ -69,6 +75,18 @@ export function AuthPage({ onAuthed }: { onAuthed: (token: string, p: Profile) =
       <form className="card auth" onSubmit={submit}>
         <h1>🌿 Twiggy</h1>
         <p className="muted">Order with Genie, safely.</p>
+        {signup && (
+          <ol className="steps">
+            {STEPS.map((s, i) => (
+              <li key={s} className={i <= step ? 'on' : ''} aria-current={i === step ? 'step' : undefined}>{s}</li>
+            ))}
+          </ol>
+        )}
+        {(!signup || step === 0) && (
+          <fieldset>
+            {signup && (
+            <input autoFocus placeholder="Your name" value={name} onChange={(e) => setName(e.target.value)} />
+            )}
         <input placeholder="Email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
         <input
           placeholder="Password (8+ characters)"
@@ -78,9 +96,10 @@ export function AuthPage({ onAuthed }: { onAuthed: (token: string, p: Profile) =
           value={password}
           onChange={(e) => setPassword(e.target.value)}
         />
-        {mode === 'signup' && (
-          <>
-            <input placeholder="Your name" value={name} onChange={(e) => setName(e.target.value)} />
+          </fieldset>
+        )}
+        {signup && step === 1 && (
+          <fieldset>
             <label>
               Diet
               <select value={diet} onChange={(e) => setDiet(e.target.value as Diet)}>
@@ -95,6 +114,14 @@ export function AuthPage({ onAuthed }: { onAuthed: (token: string, p: Profile) =
               <AllergenPicker value={allergens} onChange={setAllergens} />
             </label>
             <label>
+              Default budget (₹)
+              <input type="number" min={50} value={budget} onChange={(e) => setBudget(+e.target.value)} />
+            </label>
+          </fieldset>
+        )}
+        {signup && step === 2 && (
+          <fieldset>
+            <label>
               City
               <select value={city} onChange={(e) => setCity(e.target.value)}>
                 {CITIES.map((c) => (
@@ -103,17 +130,16 @@ export function AuthPage({ onAuthed }: { onAuthed: (token: string, p: Profile) =
               </select>
             </label>
             <input placeholder="Delivery address" value={address} onChange={(e) => setAddress(e.target.value)} />
-            <label>
-              Default budget (₹)
-              <input type="number" min={50} value={budget} onChange={(e) => setBudget(+e.target.value)} />
-            </label>
-          </>
+          </fieldset>
         )}
         {error && <div className="error">{error}</div>}
         <button className="btn" disabled={busy}>
-          {busy ? '…' : mode === 'login' ? 'Log in' : 'Create account'}
+          {busy ? '…' : !signup ? 'Log in' : step < 2 ? 'Continue' : 'Create account'}
         </button>
-        <button type="button" className="link" onClick={() => setMode(mode === 'login' ? 'signup' : 'login')}>
+        {signup && step > 0 && (
+          <button type="button" className="btn ghost" onClick={() => setStep(step - 1)}>Back</button>
+        )}
+        <button type="button" className="link" onClick={() => { setStep(0); setError(''); setMode(signup ? 'login' : 'signup') }}>
           {mode === 'login' ? 'New here? Create an account' : 'Have an account? Log in'}
         </button>
       </form>
