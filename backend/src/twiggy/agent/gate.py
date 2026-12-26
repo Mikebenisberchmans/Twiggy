@@ -25,22 +25,27 @@ import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from twiggy.agent.language import say
+
 _YES = {
     "yes", "y", "yep", "yup", "yeah", "yea", "ya", "yess", "sure", "ok", "okay", "k", "confirm",
     "confirmed", "go", "ahead", "proceed", "place", "it", "order", "do", "done", "please", "pls",
     "good", "great", "fine", "perfect", "correct", "right", "absolutely", "definitely", "looks",
     "that", "thats", "that's", "works", "i", "checkout", "the", "sounds", "haan", "han", "ha", "haa", "kar", "karo", "theek", "thik", "hai", "bilkul", "ji", "now", "go-ahead", "lets", "let's",
     "thanks", "thank", "you", "my", "for", "me",
+    "हाँ", "हां", "हा", "जी", "कर", "दो", "करो", "ठीक", "है", "बिल्कुल",
 }  # fmt: skip
 _YES_ANCHORS = {
     "yes", "y", "yep", "yup", "yeah", "yea", "ya", "yess", "sure", "ok", "okay", "confirm",
     "confirmed", "proceed", "haan", "han", "ha", "haa", "bilkul", "theek", "thik", "perfect",
     "absolutely", "definitely", "go", "place", "karo", "kar", "looks", "sounds", "checkout",
+    "हाँ", "हां", "हा", "बिल्कुल", "ठीक", "करो", "कर",
 }  # fmt: skip
 _BLOCKERS = {
     "no", "not", "dont", "don't", "nope", "nah", "wait", "hold", "but", "however", "change",
     "make", "add", "remove", "instead", "swap", "replace", "cancel", "stop", "less", "more",
     "without", "except", "actually", "also", "and", "nahi", "mat", "ruko", "badlo",
+    "नहीं", "मत", "ना", "रुको", "लेकिन", "और", "बदलो",
 }  # fmt: skip
 _PHRASES = {
     "do it", "order it", "place it", "go for it", "sounds good", "looks good", "that works",
@@ -51,12 +56,24 @@ _MAX_WORDS = 9
 _THUMBS_UP = ("👍", "👌", "✅")
 _THUMBS_DOWN = ("👎", "❌")
 # A refusal with nothing else in it. "no, remove the coke" is an edit and goes to the model.
-_NO_ANCHORS = {"no", "nope", "nah", "cancel", "stop", "dont", "don't", "nahi", "mat"}
-_NO_WORDS = _NO_ANCHORS | {"it", "the", "order", "please", "pls", "thanks", "place", "do", "karo"}
+_NO_ANCHORS = {"no", "nope", "nah", "cancel", "stop", "dont", "don't", "nahi", "mat", "नहीं", "मत"}
+_NO_WORDS = _NO_ANCHORS | {
+    "it",
+    "the",
+    "order",
+    "please",
+    "pls",
+    "thanks",
+    "place",
+    "do",
+    "karo",
+    "करो",
+    "ऑर्डर",
+}
 
 
 def _words(text: str) -> list[str]:
-    cleaned = re.sub(r"[^\w\s']", " ", text.lower().replace("’", "'"))
+    cleaned = re.sub(r"[^\w\s'\u0900-\u0963\u0966-\u097F]", " ", text.lower().replace("’", "'"))
     cleaned = re.sub(r"[\ufe0f\U0001f3fb-\U0001f3ff]", " ", cleaned)  # emoji modifiers
     # "go ahead and place the order" is one yes, not a yes plus an extra request.
     cleaned = re.sub(r"\band (?=(place|order|checkout|confirm)\b)", "", cleaned)
@@ -121,20 +138,10 @@ class GateState:
         return cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
 
 
-DECLINED_REPLY = (
-    "Okay, I have not placed the order. Your items are still in the cart. "
-    "Tell me what to remove, or use the − button in the cart."
-)
-PREFERENCE_PROMPT = (
-    "This loosens your saved settings: {changes}. Reply **yes** to confirm, or **no** to keep "
-    "them as they are."
-)
-PREFERENCE_DECLINED_REPLY = "Okay, I have left those settings as they were."
-
-
-GROUP_DECLINED_REPLY = (
-    "Okay, I have not placed the group order. The items are still in the group cart."
-)
+DECLINED_REPLY = say("declined")
+PREFERENCE_PROMPT = say("pref_prompt")
+PREFERENCE_DECLINED_REPLY = say("pref_declined")
+GROUP_DECLINED_REPLY = say("group_declined")
 PREVIEWS = {"preview_order", "preview_group_order"}
 PLACES = {"place_order", "place_group_order"}
 
@@ -143,21 +150,35 @@ def place_tool(state: GateState) -> str:
     return "place_group_order" if state.group else "place_order"
 
 
-def order_question(state: GateState, *, with_warnings: bool) -> str:
+def order_question(
+    state: GateState, *, with_warnings: bool, language: str = "english", spoken: bool = False
+) -> str:
     """The one approval Genie asks for. Fixed text, so warnings cannot be left out."""
     lines = [f"⚠ {w}" for w in state.warnings] if with_warnings else []
-    other = ", tell me what to swap," if with_warnings and state.junk_warning else ""
+    other = say("swap", language) if with_warnings and state.junk_warning else ""
     if state.group and with_warnings:
-        lines.append("Each pays: " + ", ".join(state.split))
-    what = "group order" if state.group else "order"
-    lines.append(f"Reply **yes** to place this {what} (₹{state.total}){other} or **no** to stop.")
+        lines.append(say("each_pays", language) + ", ".join(state.split))
+    what = say("group_order" if state.group else "order", language)
+    key = "ask_order_spoken" if spoken else "ask_order"
+    lines.append(say(key, language, what=what, total=state.total, other=other))
     return "\n".join(lines)
 
 
-def on_user_message(state: GateState, text: str, *, button_confirm: bool = False) -> str | None:
+def on_user_message(
+    state: GateState,
+    text: str,
+    *,
+    button_confirm: bool = False,
+    via_voice: bool = False,
+    language: str = "english",
+) -> str | None:
     """Advance the gate for a new user message. May return a fixed reply that ends the turn
-    (a "no" to the order or settings question, which must not depend on the LLM)."""
-    yes = button_confirm or is_affirmative(text)
+    (a "no" to the order or settings question, which must not depend on the LLM).
+
+    A spoken yes is never consent: speech recognition can mishear, so ordering needs the button
+    and loosening a setting needs typed text."""
+    heard_yes = is_affirmative(text)
+    yes = button_confirm or (heard_yes and not via_voice)
     asked, state.asked, state.direct = state.asked, False, False
     if state.stage == "AWAIT_ACK":  # saved by the earlier two-step flow
         state.stage = "AWAIT_CONFIRM"
@@ -165,28 +186,34 @@ def on_user_message(state: GateState, text: str, *, button_confirm: bool = False
     state.prefs_cleared = False
     if state.pending_prefs is not None:
         # The order button is consent to an order, never to a settings change.
-        if not button_confirm and is_affirmative(text):
+        if not button_confirm and heard_yes:
+            if via_voice:
+                return say("type_to_change", language)
             state.prefs_cleared = True
             state.replace_ok_for = state.conflict_dish = None
             return None
         clear_pending(state)
         if not button_confirm and is_refusal(text):
-            return PREFERENCE_DECLINED_REPLY
+            return say("pref_declined", language)
 
-    # Agreement to drop the current cart for another restaurant.
-    state.replace_ok_for = state.conflict_dish if (yes and state.conflict_dish) else None
-    if not yes:
+    # Agreement to drop the current cart for another restaurant (not an order, so voice counts).
+    agreed = button_confirm or heard_yes
+    state.replace_ok_for = state.conflict_dish if (agreed and state.conflict_dish) else None
+    if not agreed:
         state.conflict_dish = None
 
     if state.stage == "AWAIT_CONFIRM":
         if (asked or state.requires_ack) and is_refusal(text):
-            reply = GROUP_DECLINED_REPLY if state.group else DECLINED_REPLY
+            reply = say("group_declined" if state.group else "declined", language)
             _reset_order_flow(state)
             return reply
         if yes:
             state.stage = "CLEARED"
             state.acked = True
             state.direct = asked or button_confirm
+        elif heard_yes and via_voice:
+            state.asked = asked
+            return say("tap_to_order", language)
     return None
 
 

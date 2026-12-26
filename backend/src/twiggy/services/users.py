@@ -12,12 +12,15 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from twiggy.config import get_settings
 from twiggy.errors import Conflict, Unauthorized, ValidationFailed
 from twiggy.geo import CITY_CENTROIDS
 from twiggy.models import User
 from twiggy.schemas import (
     Diet,
+    EnglishStt,
     EvalTokenIn,
+    Language,
     LoginIn,
     ProfileOut,
     ProfileUpdate,
@@ -25,6 +28,7 @@ from twiggy.schemas import (
     SignupIn,
 )
 from twiggy.security import hash_password, verify_password
+from twiggy.speech.catalog import canonical_voice
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +78,11 @@ def profile_out(u: User) -> ProfileOut:
         junk_weekly_limit=u.junk_weekly_limit,
         junk_monthly_limit=u.junk_monthly_limit,
         share_mode=cast(ShareMode, u.share_mode),
+        language=cast(Language, u.language),
+        tts_voice=u.tts_voice,
+        tts_normalize=u.tts_normalize,
+        english_stt=cast(EnglishStt, u.english_stt),
+        voice_onboarded=u.voice_onboarded,
     )
 
 
@@ -99,6 +108,8 @@ async def signup(session: AsyncSession, data: SignupIn) -> User:
         password_hash=await hash_password(data.password),
         name=data.name, diet=data.diet, allergens=data.allergens, city=data.city,
         address=data.address, lat=data.lat, lng=data.lng, budget=data.budget,
+        language=get_settings().default_language,
+        tts_voice=canonical_voice(get_settings().default_voice) or "Ahana",
     )  # fmt: skip
     session.add(user)
     try:
@@ -139,6 +150,11 @@ async def update_profile(session: AsyncSession, user_id: uuid.UUID, patch: Profi
             "address",
             "budget",
             "share_mode",
+            "language",
+            "tts_voice",
+            "tts_normalize",
+            "english_stt",
+            "voice_onboarded",
         }:
             continue
         setattr(user, key, value)
@@ -152,7 +168,7 @@ async def create_eval_user(session: AsyncSession, data: EvalTokenIn) -> User:
     user = User(
         email=f"eval-{secrets.token_hex(8)}@eval.twiggy.local",
         password_hash=None, name="Eval User", diet=data.diet, allergens=data.allergens,
-        city=data.city, address=f"Eval address, {data.city}", budget=data.budget, is_eval=True,
+        city=data.city, address=f"Eval address, {data.city}", budget=data.budget, is_eval=True, language="english",
     )  # fmt: skip
     session.add(user)
     await session.flush()

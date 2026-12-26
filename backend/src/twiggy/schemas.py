@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from twiggy import guardrails
 from twiggy.geo import CITIES, canonical_city
+from twiggy.speech.catalog import canonical_voice
 
 Diet = Literal["veg", "nonveg", "jain", "eggetarian"]
 ShareMode = Literal["off", "on", "limited"]
@@ -18,6 +19,10 @@ OrderStatus = Literal[
 
 
 # ------------------------------------------------------------------ users / auth
+Language = Literal["english", "hinglish"]
+EnglishStt = Literal["browser", "server"]
+
+
 class _ProfileFields(BaseModel):
     @field_validator("diet", check_fields=False, mode="before")
     @classmethod
@@ -71,6 +76,21 @@ class ProfileUpdate(_ProfileFields):
     junk_weekly_limit: int | None = Field(default=None, ge=0, le=500)
     junk_monthly_limit: int | None = Field(default=None, ge=0, le=500)
     share_mode: ShareMode | None = None
+    language: Language | None = None
+    tts_voice: str | None = Field(default=None, max_length=40)
+    tts_normalize: bool | None = None
+    english_stt: EnglishStt | None = None
+    voice_onboarded: bool | None = None
+
+    @field_validator("tts_voice")
+    @classmethod
+    def _known_voice(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        voice = canonical_voice(v)
+        if voice is None:
+            raise ValueError("unknown voice")
+        return voice
 
 
 class EvalTokenIn(_ProfileFields):
@@ -95,6 +115,11 @@ class ProfileOut(BaseModel):
     junk_weekly_limit: int | None = None
     junk_monthly_limit: int | None = None
     share_mode: ShareMode = "off"
+    language: Language = "hinglish"
+    tts_voice: str = "Ahana"
+    tts_normalize: bool = True
+    english_stt: EnglishStt = "browser"
+    voice_onboarded: bool = False
 
 
 class AuthOut(BaseModel):

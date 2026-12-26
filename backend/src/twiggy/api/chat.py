@@ -7,7 +7,7 @@ import json
 import logging
 import uuid
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
@@ -23,6 +23,7 @@ from twiggy.api.deps import UserId
 from twiggy.db import run_tx
 from twiggy.errors import Conflict, NotFound, ValidationFailed
 from twiggy.models import ChatSession
+from twiggy.schemas import Language
 from twiggy.services import users as users_svc
 
 log = logging.getLogger(__name__)
@@ -37,6 +38,9 @@ class ChatIn(BaseModel):
     message: str = Field(default="", max_length=2000)
     session_id: uuid.UUID | None = None
     action: str | None = Field(default=None, pattern="^confirm$")
+    language: Language | None = None  # overrides the saved preference for this turn
+    input_mode: Literal["text", "voice"] = "text"  # spoken words are never consent to order
+    live: bool = False  # the reply will be read aloud
 
 
 def get_llm(request: Request) -> LLM:
@@ -87,6 +91,8 @@ async def chat(
         raise Conflict("Genie is still answering the previous message", code="TURN_IN_PROGRESS")
 
     profile = await run_tx(lambda s: _profile(s, uid))
+    if body.language:
+        profile["language"] = body.language
     queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
 
     async def emit(ev: dict[str, Any]) -> None:
@@ -105,6 +111,7 @@ async def chat(
                     result = await Genie(llm, toolbox).run_turn(
                         profile=profile, history=history, state=state, user_text=text,
                         button_confirm=body.action == "confirm", emit=emit,
+                        via_voice=body.input_mode == "voice", spoken=body.live,
                     )  # fmt: skip
                 await _save(session.id, uid, history, state)
                 await emit({

@@ -9,6 +9,7 @@ dependencies = [
     "asyncpg>=0.32.0",
     "fastapi>=0.168.4",
     "fastmcp>=4.2.10",
+    "gradio-client>=2.7.2",
     "httpx>=0.29.0",
     "httpx2>=2.18.1",
     "orjson>=3.13.0",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -82,6 +83,19 @@ class Settings(BaseSettings):
     # Per-million-token prices (USD) used only for the eval cost estimate.
     llm_input_price_per_mtok: float = 0.30
     llm_output_price_per_mtok: float = 2.50
+
+    # --- Voice (speech-to-text and text-to-speech) ---
+    voice_provider: str = "huggingface"
+    stt_space_id: str = "Mike-Benis/maya-transcribe-stt"
+    tts_space_id: str = "Mike-Benis/maya2-native-studio"
+    hf_token: str = ""
+    default_voice: str = "Ahana"
+    default_language: Literal["english", "hinglish"] = "hinglish"
+    voice_connect_timeout_seconds: float = 30.0
+    voice_queue_timeout_seconds: float = 60.0
+    stt_timeout_seconds: float = 120.0
+    tts_timeout_seconds: float = 150.0
+    warmup_timeout_seconds: float = 120.0
 
     # --- MCP ---
     # None => Genie reaches /mcp in-process over ASGI. Set to e.g. http://localhost:8000

@@ -11,12 +11,13 @@ import json
 import logging
 from typing import Any
 
+from twiggy.agent.language import OUT_OF_SCOPE_REPLIES, say
 from twiggy.agent.llm import LLM, LLMError, Usage
 from twiggy.mcp.groups import Route
 
 log = logging.getLogger(__name__)
 
-OUT_OF_SCOPE_REPLY = "I am Twiggy, your personal AI-powered dining and food-ordering agent."
+OUT_OF_SCOPE_REPLY = say("out_of_scope")
 
 CLASSIFIER_PROMPT = """\
 You are a scope classifier for Twiggy, a dining and food-ordering agent. You never answer the \
@@ -85,7 +86,7 @@ def without_blocked_turns(messages: list[dict[str, Any]]) -> list[dict[str, Any]
     """Hide refused exchanges from the agent, so it cannot answer them on a later turn."""
     out: list[dict[str, Any]] = []
     for m in messages:
-        if m.get("role") == "assistant" and m.get("content") == OUT_OF_SCOPE_REPLY:
+        if m.get("role") == "assistant" and m.get("content") in OUT_OF_SCOPE_REPLIES:
             if out and out[-1].get("role") == "user":
                 out.pop()
             continue
