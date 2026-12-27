@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react'
-import { FOODS, Food } from './Food'
+import { FOODS, foodSrc } from './Food'
 import { Icon } from './Icon'
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { api, ApiError } from '../api'
@@ -175,7 +175,7 @@ export function LiveSpeech({
       <div className="orbit-wrap">
         <div className="orbit" aria-hidden="true">
           {FOODS.map((f, i) => (
-            <span key={f.name} style={{ '--a': `${i * 72}deg` } as CSSProperties}><Food i={i} /></span>
+            <span key={f} style={{ '--a': `${(i * 360) / FOODS.length}deg` } as CSSProperties}><img src={foodSrc(f)} alt="" /></span>
           ))}
         </div>
       <button className="mic" onClick={toggleMic} disabled={phase === 'thinking' || phase === 'transcribing' || (busy && phase !== 'listening')} aria-label={phase === 'listening' ? 'Stop recording' : 'Start recording'}>

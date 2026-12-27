@@ -1,4 +1,3 @@
-import { FoodLoader } from './Food'
 import { Icon } from './Icon'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, streamSSE, type SseEvent } from '../api'
@@ -402,7 +401,7 @@ function Item({
 }
 
 function ToolRow({ trace }: { trace: ToolTrace }) {
-  const icon = trace.status === 'running' ? <FoodLoader /> : trace.status === 'ok' ? '✓' : '✗'
+  const icon = trace.status === 'running' ? '…' : trace.status === 'ok' ? '✓' : '✗'
   const err = trace.status === 'error' ? ((trace.data?.error as { code?: string })?.code ?? 'error') : ''
   return (
     <span className={`tool ${trace.status}`}>
