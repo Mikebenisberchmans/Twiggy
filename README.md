@@ -151,8 +151,26 @@ writes `backend/evals/results/latest.{md,json}`.
 
 **Results:** a first live run (Gemini, 40 intents, concurrency 2) printed 37 PASS / 3 FAIL (#4 "something nice",
 #15 and #29 "chicken biryani for two", which the dataset cannot satisfy in Delhi and Pune; see ARCHITECTURE.md). The run then crashed while writing the report (Windows cp1252 could not encode
-`₹`), so the summary table and the failure reasons were lost; that is fixed (see ARCHITECTURE.md → *Findings from the
-first live eval*). Re-run to get the full table, and paste `evals/results/latest.md` here.
+`₹`), so the summary table and the failure reasons were lost; that is fixed
+
+# Genie eval: 2026-12-27 11:26 UTC, model `gemini-3.5-flash-lite`
+
+| Metric | Value |
+|---|---|
+| Intents run | 40 |
+| Task success | 40/40 (100%) |
+| Constraint violations | 0  |
+| Avg tool calls / task | 2.67 |
+| Latency avg / p50 / p95 | 40.93s / 34.18s / 154.38s |
+| Time in LLM / in tools (avg per task) | 7.3s / 14.42s |
+| Runner errors / timeouts | 0 |
+| Tokens (in / out) | 537582 / 3852 |
+| Est. cost | $0.1709 ($0.00427/task) |
+
+## Failures
+
+None.
+
 
 Useful flags: `--ids 4 15 29` (re-run only some), `--concurrency N`, `--intent-timeout SECONDS`. Each finished intent is
 appended to `evals/results/run-*.jsonl`, so a crash never loses completed work. For steadier numbers set
