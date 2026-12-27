@@ -44,7 +44,7 @@ export function GroupChatTab({ base, version, onRead }: { base: string; version:
               </div>
             )
           return (
-            <div key={m.id} className={`msg ${m.is_you ? 'user' : 'bot'}`}>
+            <div key={m.id} className={`msg ${m.is_you ? 'user' : 'bot member'}`} data-initial={m.name?.[0]?.toUpperCase()}>
               <div className="who small">
                 {m.is_you ? 'You' : m.name} · {new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} {remove}
               </div>

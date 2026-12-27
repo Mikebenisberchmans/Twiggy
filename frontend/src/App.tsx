@@ -195,6 +195,10 @@ export default function App() {
           prefs={voicePrefs(profile)}
           live={live}
           onVoice={() => openChat(null, true)}
+          onSuggestions={() => {
+            setFresh(false)
+            setSheet(true)
+          }}
           onExitLive={() => setLive(false)}
           onOpenSession={(id) => openChat(id, false)}
           cartEdits={panelAdds}

@@ -52,6 +52,7 @@ export function ChatPanel({
   prefs,
   live,
   onVoice,
+  onSuggestions,
   onExitLive,
   onOpenSession,
   cartEdits,
@@ -64,6 +65,7 @@ export function ChatPanel({
   /** Voice mode: show the mic bar and read replies aloud. */
   live: boolean
   onVoice?: () => void
+  onSuggestions?: () => void
   onExitLive: () => void
   onOpenSession: (sessionId: string) => void
   /** Counts cart changes made outside the chat; any open preview is then out of date. */
@@ -275,7 +277,7 @@ export function ChatPanel({
           </div>
         )}
         {items.map((it, i) => {
-          if (it.kind !== 'tool') return <Item key={i} item={it} busy={busy} onConfirm={confirmOrder} onChange={() => { setInput('Change: '); if (live) onExitLive() }} />
+          if (it.kind !== 'tool') return <Item key={i} item={it} busy={busy} onConfirm={confirmOrder} onSuggestions={() => onSuggestions?.()} />
           // One strip per turn, drawn where that turn's latest call is.
           let end = items.findIndex((x, j) => j > i && x.kind === 'user')
           if (end < 0) end = items.length
@@ -334,12 +336,12 @@ function Item({
   item,
   busy,
   onConfirm,
-  onChange,
+  onSuggestions,
 }: {
   item: ChatItem
   busy: boolean
   onConfirm: () => void
-  onChange: () => void
+  onSuggestions: () => void
 }) {
   switch (item.kind) {
     case 'user':
@@ -392,7 +394,7 @@ function Item({
           {!item.resolved && (
             <div className="row">
               <button className="btn" disabled={busy} onClick={onConfirm}>Confirm order</button>
-              <button className="btn ghost" disabled={busy} onClick={onChange}>Change something</button>
+              <button className="btn ghost" disabled={busy} onClick={onSuggestions}>Go to Suggestions</button>
             </div>
           )}
         </div>

@@ -320,3 +320,11 @@ h3 > .icon { color: #0ea5e9; } .mic-btn { color: #fff; } .mic-btn .icon, .live .
 .food-loader { display: inline-grid; width: 1.2em; height: 1.2em; vertical-align: middle; flex: none; }
 .food-loader img { grid-area: 1 / 1; width: 1.2em; height: 1.2em; border-radius: 50%; object-fit: cover; opacity: 0; animation: food 4s ease-in-out infinite both; }
 @keyframes food { 0% { opacity: 0; transform: scale(.4); } 4%, 9% { opacity: 1; transform: scale(1); } 14%, 100% { opacity: 0; transform: scale(.4); } }
+
+/* Group members: initial avatar in place of Genie */
+.msg.bot.member::before { content: attr(data-initial); display: grid; place-items: center; box-sizing: border-box; left: -2.8rem; width: 2.2rem; height: 2.2rem; border-radius: 50%; border: 2px solid var(--brand); background: var(--card); color: #0ea5e9; font-weight: 700; }
+@media (max-width: 860px) { .msg.bot.member { margin-left: 2.6rem; } .msg.bot.member::before { left: -2.6rem; } }
+/* Chat header controls */
+.chat-head .chat-actions :is(.history, .btn.ghost) { box-sizing: border-box; height: 2rem; border: 1.5px solid #0ea5e9; border-radius: 999px; padding: 0 .8rem; font-size: .8rem; background-color: rgba(14,165,233,.08); color: var(--ink); cursor: pointer; }
+.chat-head .chat-actions :is(.history, .btn.ghost):hover:not(:disabled) { background-color: rgba(14,165,233,.18); }
+.chat-head .chat-actions :is(.history, .btn.ghost):focus-visible { outline: 3px solid rgba(56,189,248,.45); outline-offset: 1px; }
