@@ -312,7 +312,7 @@ h3 > .icon { color: #0ea5e9; } .mic-btn { color: #fff; } .mic-btn .icon, .live .
 .side h3 { display: flex; align-items: center; gap: .45rem; } .side h3 .icon { width: 1.35rem; height: 1.35rem; }
 
 /* Eight dish photos in orbit */
-.orbit-wrap { width: 260px; height: 260px; } .live.listening .orbit-wrap { --r: 102px; }
+.orbit-wrap { width: 200px; height: 200px; } .live.listening .orbit-wrap { --r: 76px; }
 .orbit > span { left: calc(50% - 13.500px); top: calc(50% - 13.500px); width: 27px; height: 27px; }
 .orbit img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; animation: spin 9s linear infinite reverse; }
 
