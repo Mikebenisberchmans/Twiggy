@@ -27,7 +27,7 @@ export function GroupCartTab({ base, version }: { base: string; version: number 
         </div>
       )}
       {cart.items.length === 0 ? (
-        <p className="muted">The group cart is empty.</p>
+        <p className="muted">The group bucket is empty.</p>
       ) : (
         <>
           <div className="muted small">
@@ -171,7 +171,7 @@ function Checkout({ base, cart, onChanged, onPlaced }: { base: string; cart: Gro
       )}
       {action.error && <div className="error" role="alert">{action.error}</div>}
       <button className="link" disabled={action.busy} onClick={() => action.run(async () => { await api(`${base}/cart`, { method: 'DELETE' }); onChanged() })}>
-        Clear the group cart
+        Clear the group bucket
       </button>
     </fieldset>
   )

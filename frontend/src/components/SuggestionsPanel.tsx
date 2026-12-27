@@ -246,15 +246,15 @@ function DishRow({ dish, inCart, onAdded }: { dish: SuggestedDish; inCart: boole
           onClick={() => add(false)}
           aria-label={`Add ${dish.name} from ${dish.restaurant_name}`}
         >
-          {inCart ? 'In cart' : 'Add'}
+          {inCart ? 'In bucket' : 'Add'}
         </button>
       </div>
       {conflict && !inCart && (
         <div className="warn">
-          Your cart has another restaurant's food. Empty it and add this instead?
+          Your bucket has another restaurant's food. Empty it and add this instead?
           <div className="row">
-            <button className="btn small" disabled={busy} onClick={() => add(true)}>Replace cart</button>
-            <button className="btn ghost small" disabled={busy} onClick={() => setConflict(false)}>Keep cart</button>
+            <button className="btn small" disabled={busy} onClick={() => add(true)}>Replace bucket</button>
+            <button className="btn ghost small" disabled={busy} onClick={() => setConflict(false)}>Keep bucket</button>
           </div>
         </div>
       )}

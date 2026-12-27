@@ -130,7 +130,7 @@ describe('Dashboard', () => {
 })
 
 describe('Reorder', () => {
-  it('adds the dish to the cart', async () => {
+  it('adds the dish to the bucket', async () => {
     const fetch = serve((url) => reply(url.startsWith('/api/analytics') ? report() : {}))
     const { onAdded } = show()
     fireEvent.click(await reorder())
@@ -140,7 +140,7 @@ describe('Reorder', () => {
     expect(JSON.parse(init?.body as string)).toEqual({ dish_id: 'D1', replace_cart: false })
   })
 
-  it("asks before replacing another restaurant's cart", async () => {
+  it("asks before replacing another restaurant's bucket", async () => {
     const bodies: { replace_cart: boolean }[] = []
     serve((url, init) => {
       if (url.startsWith('/api/analytics')) return reply(report())
@@ -152,7 +152,7 @@ describe('Reorder', () => {
     })
     const { onAdded } = show()
     fireEvent.click(await reorder())
-    const replace = await screen.findByRole('button', { name: 'Replace cart' })
+    const replace = await screen.findByRole('button', { name: 'Replace bucket' })
     expect(onAdded).not.toHaveBeenCalled()
     fireEvent.click(replace)
     await waitFor(() => expect(onAdded).toHaveBeenCalledOnce())
@@ -170,7 +170,7 @@ describe('Reorder', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('Dosa House is closed')
   })
 
-  it('is disabled for a dish in the cart or one that cannot be ordered', async () => {
+  it('is disabled for a dish in the bucket or one that cannot be ordered', async () => {
     serve(() => reply(report()))
     show({ cartDishIds: new Set(['D1']) })
     expect((await reorder()).disabled).toBe(true)

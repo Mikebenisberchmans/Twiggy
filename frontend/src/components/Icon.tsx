@@ -3,7 +3,7 @@ const PATHS = {
   group: <><circle cx="9" cy="7" r="3.5" /><path d="M2 19c0-4 3-6.5 7-6.5 1.6 0 3 .4 4.100 1.100A7 7 0 0 0 12 20H2z" /><circle cx="17.500" cy="16.500" r="6" /><text x="17.500" y="19.700" textAnchor="middle" fontSize="9" fontWeight="700" fill="#fff">G</text></>,
   basket: (
     <g fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M7 10a5 6.5 0 0 1 10 0M3 10h18M4.5 10l1.6 8.6a1.8 1.8 0 0 0 1.8 1.4h8.2a1.8 1.8 0 0 0 1.8-1.4L19.500 10M9 13.500v3M12 13.500v3M15 13.500v3" />
+      <path d="M5 9a7 6.5 0 0 1 14 0M3.5 9h17M5 9l1.6 10.2a1.8 1.8 0 0 0 1.8 1.5h7.2a1.8 1.8 0 0 0 1.8-1.5L19 9M6 13.5h12" />
     </g>
   ),
   box: <path d="m12 2 9 4.500v11L12 22l-9-4.500v-11zm0 2.200L6 7l6 3 6-3zM5 9v7.300l6 3v-7.300zm14 0-6 3v7.300l6-3z" />,

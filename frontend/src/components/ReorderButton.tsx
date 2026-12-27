@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { api, ApiError } from '../api'
 import type { RankedDish } from '../types'
 
-/** Adds one portion through the ordinary cart endpoint, so every cart rule applies. */
+/** Adds one portion through the ordinary bucket endpoint, so every cart rule applies. */
 export function ReorderButton({
   dish,
   inCart,
@@ -42,17 +42,17 @@ export function ReorderButton({
         onClick={() => add(false)}
         aria-label={`Reorder ${dish.name} from ${dish.restaurant_name}`}
       >
-        {inCart ? 'In cart' : 'Reorder'}
+        {inCart ? 'In bucket' : 'Reorder'}
       </button>
       {conflict && !inCart && (
         <div className="warn reorder-note">
-          Your cart has another restaurant's food. Empty it and add this instead?
+          Your bucket has another restaurant's food. Empty it and add this instead?
           <div className="row">
             <button className="btn small" disabled={busy} onClick={() => add(true)}>
-              Replace cart
+              Replace bucket
             </button>
             <button className="btn ghost small" disabled={busy} onClick={() => setConflict(false)}>
-              Keep cart
+              Keep bucket
             </button>
           </div>
         </div>

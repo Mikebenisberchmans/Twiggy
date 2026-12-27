@@ -18,7 +18,7 @@ export function CartPanel({ cart, onChanged }: { cart: Cart | null; onChanged: (
       try {
         await api('/api/cart/items', { method: 'POST', json: { dish_id: dishId, quantity: Math.max(0, quantity), mode: 'set' } })
       } catch (e) {
-        setFailed(e instanceof Error ? e.message : 'Could not update the cart')
+        setFailed(e instanceof Error ? e.message : 'Could not update the bucket')
       }
       if (--waiting.current > 0) return
       await onChanged()
@@ -28,7 +28,7 @@ export function CartPanel({ cart, onChanged }: { cart: Cart | null; onChanged: (
   const empty = !cart || cart.items.length === 0
   return (
     <section className="card panel">
-      <h3><Icon name="basket" /> Your cart</h3>
+      <h3><Icon name="basket" /> Your bucket</h3>
       {cart?.junk && (cart.junk.week_limit != null || cart.junk.month_limit != null) && (
         <div className="muted small">
           Junk food: {cart.junk.week_used}/{cart.junk.week_limit ?? '∞'} this week · {cart.junk.month_used}/

@@ -68,7 +68,7 @@ export function ChatPanel({
   onSuggestions?: () => void
   onExitLive: () => void
   onOpenSession: (sessionId: string) => void
-  /** Counts cart changes made outside the chat; any open preview is then out of date. */
+  /** Counts bucket changes made outside the chat; any open preview is then out of date. */
   cartEdits: number
   onTurnDone: (sessionId: string | null) => void
   onCartMayHaveChanged: () => void
@@ -96,7 +96,7 @@ export function ChatPanel({
   }, [finished])
   const [seenEdits, setSeenEdits] = useState(cartEdits)
   if (seenEdits !== cartEdits) {
-    // Adjusted during render (not in an effect): the cart changed, so old previews are stale.
+    // Adjusted during render (not in an effect): the bucket changed, so old previews are stale.
     setSeenEdits(cartEdits)
     setItems((prev) => prev.map((it) => (it.kind === 'preview' ? { ...it, resolved: true } : it)))
   }
@@ -403,14 +403,17 @@ function Item({
   }
 }
 
+/** Tool names and codes are fixed API identifiers; only what is shown says "bucket". */
+const shown = (s: string) => s.replace(/cart/g, 'bucket').replace(/CART/g, 'BUCKET')
+
 function ToolRow({ trace }: { trace: ToolTrace }) {
   const icon = trace.status === 'running' ? <FoodLoader /> : trace.status === 'ok' ? '✓' : '✗'
   const err = trace.status === 'error' ? ((trace.data?.error as { code?: string })?.code ?? 'error') : ''
   return (
     <span className={`tool ${trace.status}`}>
       <span className="tool-icon">{icon}</span>
-      <code>{trace.name}</code>
-      {err && <span className="badge bad">{err}</span>}
+      <code>{shown(trace.name)}</code>
+      {err && <span className="badge bad">{shown(err)}</span>}
     </span>
   )
 }
@@ -433,7 +436,7 @@ function ToolStrip({ traces }: { traces: ToolTrace[] }) {
         traces.map((t) => (
           <div key={t.id} className="tool-params">
             <ToolRow trace={t} />
-            <pre>{JSON.stringify(t.args, null, 2)}</pre>
+            <pre>{shown(JSON.stringify(t.args, null, 2))}</pre>
           </div>
         ))}
     </div>

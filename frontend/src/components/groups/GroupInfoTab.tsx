@@ -89,7 +89,7 @@ export function GroupInfoTab({ base, version, onChanged, onLeft }: { base: strin
           className="btn ghost"
           disabled={action.busy}
           onClick={async () => {
-            if (window.confirm('Leave this group? Your items in its cart are removed.') && (await action.run(() => api(`${base}/leave`, { method: 'POST' })))) onLeft()
+            if (window.confirm('Leave this group? Your items in its bucket are removed.') && (await action.run(() => api(`${base}/leave`, { method: 'POST' })))) onLeft()
           }}
         >
           Leave group
