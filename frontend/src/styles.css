@@ -336,3 +336,20 @@ h3 > .icon { color: #0ea5e9; } .mic-btn { color: #fff; } .mic-btn .icon, .live .
 .tool-strip .tool-pill { background: none; border-radius: 0; padding: 0; overflow: visible; }
 .tool-strip .tool { border-radius: 0; box-shadow: none; overflow: visible; }
 .tool-strip .steps-toggle { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; background: none; border-radius: 4px; color: var(--brand); }
+
+/* Dark mode: every light surface re-themed */
+[data-theme="dark"] { --soft: #232833; --good: #3fbf63; --bad: #ff8787; }
+[data-theme="dark"] :is(.warn, .notice.shared, .msg.error.error) { background: #33270f; color: #ffd98a; }
+[data-theme="dark"] .msg.error.error { background: #3a1d24; color: #ffb3b3; }
+[data-theme="dark"] :is(.badge, .tool pre) { background: var(--soft); color: var(--ink); }
+[data-theme="dark"] .badge.good { background: #143621; color: #8ce99a; }
+[data-theme="dark"] .badge.bad { background: #43191d; color: #ffa8a8; }
+[data-theme="dark"] :is(.step, .meter) { background: #343a46; }
+[data-theme="dark"] .step.done { background: var(--good); }
+[data-theme="dark"] :is(.lang-option, .card-msg, .tool, .mic:not(.voice .mic), .rail-me b) { background-color: var(--card); color: var(--ink); }
+[data-theme="dark"] .rail-me b { color: #38bdf8; }
+[data-theme="dark"] .tool-strip .tool { background: none; }
+[data-theme="dark"] .rail button.on i { background: #0c3450; color: #7dd3fc; }
+[data-theme="dark"] .group-names button.on { background: #35210f; }
+[data-theme="dark"] .msg.bot { background: var(--soft); }
+[data-theme="dark"] .btn.ghost:hover:not(:disabled) { background: var(--soft); }
