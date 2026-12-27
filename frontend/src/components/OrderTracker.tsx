@@ -28,6 +28,8 @@ export function OrderTracker({
   const [order, setOrder] = useState<Order | undefined>(initial)
 
   useEffect(() => {
+    // A finished order never changes: don't hold a browser connection open for it.
+    if (initial?.status === 'DELIVERED' || initial?.status === 'CANCELLED') return
     const ctl = new AbortController()
     let stopped = false
     const run = async () => {
@@ -55,7 +57,7 @@ export function OrderTracker({
       stopped = true
       ctl.abort()
     }
-  }, [orderId])
+  }, [orderId, initial?.status])
 
   async function cancel() {
     setOrder(await api<Order>(`/api/orders/${orderId}/cancel`, { method: 'POST' }))

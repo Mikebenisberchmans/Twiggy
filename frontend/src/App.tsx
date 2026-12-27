@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { Icon } from './components/Icon'
 import { useCallback, useEffect, useState } from 'react'
 import { api, tokenStore } from './api'
@@ -7,7 +8,6 @@ import { ChatPanel } from './components/ChatPanel'
 import { Dashboard } from './components/Dashboard'
 import { GroupsView } from './components/groups/GroupsView'
 import { JoinDialog } from './components/groups/JoinDialog'
-import { Pot } from './components/Pot'
 import logo from './assets/logo.png'
 import { OrdersPanel } from './components/OrdersPanel'
 import { ProfileDialog } from './components/ProfileDialog'
@@ -15,6 +15,9 @@ import { SuggestionsPanel } from './components/SuggestionsPanel'
 import { VoiceOnboarding } from './components/VoiceOnboarding'
 import { voicePrefs } from './speech/prefs'
 import type { Cart, Profile } from './types'
+
+// three.js is large, so the pot loads after the rest of the app.
+const Pot = lazy(() => import('./components/Pot').then((m) => ({ default: m.Pot })))
 
 export default function App() {
   const [profile, setProfile] = useState<Profile | null>(null)
@@ -168,6 +171,7 @@ export default function App() {
           <button className="basket-tab" aria-pressed={basket} onClick={() => { setShowDashboard(false); setShowGroups(false); setBasket(!basket) }}>
             <i><Icon name="basket" /></i>{basket ? 'Chat' : 'Basket'}
           </button>
+          <Suspense fallback={null}>
           <Pot
             fresh={fresh}
             onOpen={() => {
@@ -175,6 +179,7 @@ export default function App() {
               setSheet(true)
             }}
           />
+          </Suspense>
         </nav>
       {showDashboard && (
         <Dashboard
