@@ -328,3 +328,11 @@ h3 > .icon { color: #0ea5e9; } .mic-btn { color: #fff; } .mic-btn .icon, .live .
 .chat-head .chat-actions :is(.history, .btn.ghost) { box-sizing: border-box; height: 2rem; border: 1.5px solid #0ea5e9; border-radius: 999px; padding: 0 .8rem; font-size: .8rem; background-color: rgba(14,165,233,.08); color: var(--ink); cursor: pointer; }
 .chat-head .chat-actions :is(.history, .btn.ghost):hover:not(:disabled) { background-color: rgba(14,165,233,.18); }
 .chat-head .chat-actions :is(.history, .btn.ghost):focus-visible { outline: 3px solid rgba(56,189,248,.45); outline-offset: 1px; }
+
+/* Quantity steppers: readable in both themes */
+.qty button { background: transparent; color: #0ea5e9; border: 1px solid rgba(56,189,248,.4); font-size: 1rem; font-weight: 700; line-height: 1; }
+.qty button:hover:not(:disabled) { background: rgba(56,189,248,.15); }
+/* Tool status: plain inline text and a bare chevron */
+.tool-strip .tool-pill { background: none; border-radius: 0; padding: 0; overflow: visible; }
+.tool-strip .tool { border-radius: 0; box-shadow: none; overflow: visible; }
+.tool-strip .steps-toggle { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; background: none; border-radius: 4px; color: var(--brand); }

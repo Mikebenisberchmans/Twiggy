@@ -424,7 +424,9 @@ function ToolStrip({ traces }: { traces: ToolTrace[] }) {
       <div className="tool-pill">
         <ToolRow trace={current} />
         <button type="button" className="steps-toggle" aria-expanded={open} aria-label={open ? 'Hide tool details' : 'Show tool details'} onClick={() => setOpen(!open)}>
-          {open ? '▾' : '▸'}
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d={open ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'} />
+          </svg>
         </button>
       </div>
       {open &&
