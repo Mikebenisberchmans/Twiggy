@@ -249,7 +249,7 @@ export function Pot({ fresh, onOpen }: { fresh: boolean; onOpen: () => void }) {
         setTimeout(() => { st.busy = false; onOpen() }, 750)
       }}
     >
-      <span>Suggestions</span>
+      <span>Suggest<span className="pot-long">ions</span></span>
     </button>
   )
 }

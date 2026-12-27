@@ -62,7 +62,7 @@ export function GroupsView({ initialGroup, onClose }: { initialGroup?: string | 
   }
 
   return (
-    <main className="groups" aria-label="Your groups">
+    <main className={`groups ${open ? 'has-open' : ''}`} aria-label="Your groups">
       <aside className="card panel group-list">
         <div className="row between">
           <h3><Icon name="group" /> Group chats</h3>
@@ -96,6 +96,7 @@ export function GroupsView({ initialGroup, onClose }: { initialGroup?: string | 
         <GroupPage
           key={open.group_id}
           group={open}
+          onBack={() => setSelected(null)}
           onChanged={reload}
           onLeft={() => {
             setSelected(null)
@@ -103,13 +104,13 @@ export function GroupsView({ initialGroup, onClose }: { initialGroup?: string | 
           }}
         />
       ) : (
-        <section className="card panel center muted">Pick a group to see its cart and chat.</section>
+        <section className="card panel center muted">Pick a group to see its bucket and chat.</section>
       )}
     </main>
   )
 }
 
-function GroupPage({ group, onChanged, onLeft }: { group: GroupSummary; onChanged: () => void; onLeft: () => void }) {
+function GroupPage({ group, onBack, onChanged, onLeft }: { group: GroupSummary; onBack: () => void; onChanged: () => void; onLeft: () => void }) {
   const [tab, setTab] = useState<Tab>('cart')
   const [gone, setGone] = useState(false)
   const [onGone] = useState(() => () => setGone(true))
@@ -127,11 +128,14 @@ function GroupPage({ group, onChanged, onLeft }: { group: GroupSummary; onChange
     )
   return (
     <section className="card group-page" aria-label={group.name}>
-      <div className="chat-head"><h3>{group.name}</h3></div>
+      <div className="chat-head">
+        <button type="button" className="btn ghost small group-back" onClick={onBack}>← Groups</button>
+        <h3>{group.name}</h3>
+      </div>
       <div className="tabs" role="tablist">
         {(['cart', 'chat', 'info'] as const).map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>
-            {t === 'cart' ? 'Cart' : t === 'chat' ? `Chat${group.unread && tab !== 'chat' ? ` (${group.unread})` : ''}` : 'Group info'}
+            {t === 'cart' ? 'Bucket' : t === 'chat' ? `Chat${group.unread && tab !== 'chat' ? ` (${group.unread})` : ''}` : 'Group info'}
           </button>
         ))}
       </div>
