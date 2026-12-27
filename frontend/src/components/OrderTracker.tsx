@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import { api, streamSSE } from '../api'
 import type { Order, OrderStatus } from '../types'
 
-const STEPS: OrderStatus[] = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED']
 const LABEL: Record<OrderStatus, string> = {
   PLACED: 'Placed',
   ACCEPTED: 'Accepted',
@@ -11,6 +10,10 @@ const LABEL: Record<OrderStatus, string> = {
   DELIVERED: 'Delivered',
   CANCELLED: 'Cancelled',
 }
+
+// The bar shows three stages; the badge still names the exact status.
+const STAGES = ['Placed / Preparing', 'Out for delivery', 'Delivered']
+const STAGE: Record<OrderStatus, number> = { PLACED: 0, ACCEPTED: 0, PREPARING: 0, OUT_FOR_DELIVERY: 1, DELIVERED: 2, CANCELLED: -1 }
 
 /** Live order card: status is pushed over SSE (/api/orders/:id/stream), no polling. */
 export function OrderTracker({
@@ -59,7 +62,7 @@ export function OrderTracker({
   }
 
   if (!order) return <div className="muted small">Loading {orderId}…</div>
-  const idx = STEPS.indexOf(order.status)
+  const idx = STAGE[order.status]
   const cancelled = order.status === 'CANCELLED'
   return (
     <div className={`order ${compact ? 'compact' : ''}`}>
@@ -79,8 +82,8 @@ export function OrderTracker({
       )}
       {!cancelled && (
         <div className="steps">
-          {STEPS.map((s, i) => (
-            <div key={s} className={`step ${i <= idx ? 'done' : ''}`} title={LABEL[s]} />
+          {STAGES.map((s, i) => (
+            <div key={s} className={`step ${i <= idx ? 'done' : ''}`} title={s} />
           ))}
         </div>
       )}
