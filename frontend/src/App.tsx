@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react'
 import { Icon } from './components/Icon'
 import { useCallback, useEffect, useState } from 'react'
 import { api, tokenStore } from './api'
+import { GUEST_MODE, startGuest } from './guest'
 import { AuthPage } from './components/AuthPage'
 import { CartPanel } from './components/CartPanel'
 import { ChatPanel } from './components/ChatPanel'
@@ -21,7 +22,8 @@ const Pot = lazy(() => import('./components/Pot').then((m) => ({ default: m.Pot 
 
 export default function App() {
   const [profile, setProfile] = useState<Profile | null>(null)
-  const [booting, setBooting] = useState(!!tokenStore.get())
+  const [booting, setBooting] = useState(GUEST_MODE || !!tokenStore.get())
+  const [signedOut, setSignedOut] = useState(false) // a guest who pressed Log out sees the login page
   const [cart, setCart] = useState<Cart | null>(null)
   const [showProfile, setShowProfile] = useState(false)
   const [ordersVersion, setOrdersVersion] = useState(0)
@@ -82,19 +84,40 @@ export default function App() {
     void refreshCart()
   }
 
+  // Restores a saved login. In guest mode, a visitor without one (or whose token expired) gets a new guest.
   useEffect(() => {
-    if (!tokenStore.get()) return
-    api<Profile>('/api/me')
+    if (profile || signedOut || (!tokenStore.get() && !GUEST_MODE)) return
+    let stale = false
+    const load = async () => {
+      if (tokenStore.get()) {
+        try {
+          return await api<Profile>('/api/me')
+        } catch {
+          tokenStore.clear()
+        }
+      }
+      return GUEST_MODE ? startGuest() : null
+    }
+    load()
       .then((p) => {
+        if (stale || !p) return
         setProfile(p)
         void refreshCart()
       })
-      .catch(() => tokenStore.clear())
-      .finally(() => setBooting(false))
-  }, [refreshCart])
+      .catch(() => undefined) // the login page is the fallback
+      .finally(() => {
+        if (!stale) setBooting(false)
+      })
+    return () => {
+      stale = true
+    }
+  }, [profile, signedOut, refreshCart])
 
   useEffect(() => {
     const onLogout = () => {
+      localStorage.removeItem('twiggy_session')
+      setChatSession(null)
+      if (GUEST_MODE) setBooting(true)
       setProfile(null)
       setShowDashboard(false)
       setShowGroups(false)
@@ -110,6 +133,7 @@ export default function App() {
       <AuthPage
         onAuthed={(token, p) => {
           tokenStore.set(token)
+          setSignedOut(false)
           setProfile(p)
           void refreshCart()
         }}
@@ -126,6 +150,7 @@ export default function App() {
           <button
             className="btn ghost"
             onClick={() => {
+              setSignedOut(true)
               tokenStore.clear()
               localStorage.removeItem('twiggy_session')
               setProfile(null)
@@ -145,7 +170,7 @@ export default function App() {
         <nav className="rail">
           <button className="rail-me" onClick={() => setShowProfile(true)} title="Profile and diet">
             <b>{(profile.name || profile.email)[0].toUpperCase()}</b>
-            {profile.name || 'Profile'}
+            <span>{profile.name || 'Profile'}</span>
           </button>
           <button
             className={showDashboard ? 'on' : ''}
@@ -169,7 +194,7 @@ export default function App() {
             <i><Icon name="group" /></i>Groups
           </button>
           <button className="basket-tab" aria-pressed={basket} onClick={() => { setShowDashboard(false); setShowGroups(false); setBasket(!basket) }}>
-            <i><Icon name="basket" /></i>{basket ? 'Chat' : 'Basket'}
+            <i><Icon name="basket" /></i>{basket ? 'Chat' : 'Bucket'}
           </button>
           <Suspense fallback={null}>
           <Pot
