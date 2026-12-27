@@ -1,3 +1,4 @@
+import { Icon } from './Icon'
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { Order } from '../types'
@@ -10,7 +11,7 @@ export function OrdersPanel({ version }: { version: number }) {
   }, [version])
   return (
     <section className="card panel">
-      <h3>📦 Orders</h3>
+      <h3><Icon name="box" /> Orders</h3>
       {orders.length === 0 ? (
         <p className="muted">No orders yet.</p>
       ) : (

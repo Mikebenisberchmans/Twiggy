@@ -1,3 +1,4 @@
+import { Icon } from './Icon'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, streamSSE, type SseEvent } from '../api'
 import type { ChatItem, Preview, ToolTrace, VoicePrefs } from '../types'
@@ -316,8 +317,8 @@ export function ChatPanel({
           disabled={busy}
           autoFocus
         />
-        <button type="button" className="mic-btn" aria-label="Live Speech Mode" onClick={onVoice}>🎙️</button>
-        <button className="btn" disabled={busy || !input.trim()}>Send</button>
+        <button type="button" className="mic-btn" aria-label="Live Speech Mode" onClick={onVoice}><Icon name="mic" /></button>
+        <button className="btn" disabled={busy || !input.trim()}><Icon name="send" /> Send</button>
       </form>
     </section>
   )
@@ -350,7 +351,7 @@ function Item({
     case 'order':
       return (
         <div className="msg card-msg">
-          <div className="good-title">✅ Order placed</div>
+          <div className="good-title">Order placed</div>
           <OrderTracker orderId={item.orderId} />
         </div>
       )
@@ -399,36 +400,36 @@ function Item({
 }
 
 function ToolRow({ trace }: { trace: ToolTrace }) {
-  const args = Object.entries(trace.args)
-    .map(([k, v]) => `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`)
-    .join(', ')
-  const icon = trace.status === 'running' ? '⏳' : trace.status === 'ok' ? '✓' : '✗'
+  const icon = trace.status === 'running' ? '…' : trace.status === 'ok' ? '✓' : '✗'
   const err = trace.status === 'error' ? ((trace.data?.error as { code?: string })?.code ?? 'error') : ''
   return (
-    <details className={`tool ${trace.status}`}>
-      <summary>
-        <span className="tool-icon">{icon}</span>
-        <code>{trace.name}</code>
-        <span className="muted small tool-args">({args})</span>
-        {err && <span className="badge bad">{err}</span>}
-      </summary>
-      <pre>{JSON.stringify(trace.data ?? trace.args, null, 2).slice(0, 4000)}</pre>
-    </details>
+    <span className={`tool ${trace.status}`}>
+      <span className="tool-icon">{icon}</span>
+      <code>{trace.name}</code>
+      {err && <span className="badge bad">{err}</span>}
+    </span>
   )
 }
 
-/** Shows only the call in progress (or the last one); the rest open on request. */
+/** One quiet pill for the call in progress; parameters appear only on request. */
 function ToolStrip({ traces }: { traces: ToolTrace[] }) {
   const [open, setOpen] = useState(false)
   const current = traces.findLast((t) => t.status === 'running') ?? traces[traces.length - 1]
   return (
     <div className="tool-strip">
-      {open ? traces.map((t) => <ToolRow key={t.id} trace={t} />) : <ToolRow key={current.id} trace={current} />}
-      {traces.length > 1 && (
-        <button type="button" className="link small" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? 'Show less' : `Show all ${traces.length} steps`}
+      <div className="tool-pill">
+        <ToolRow trace={current} />
+        <button type="button" className="steps-toggle" aria-expanded={open} aria-label={open ? 'Hide tool details' : 'Show tool details'} onClick={() => setOpen(!open)}>
+          {open ? '▾' : '▸'}
         </button>
-      )}
+      </div>
+      {open &&
+        traces.map((t) => (
+          <div key={t.id} className="tool-params">
+            <ToolRow trace={t} />
+            <pre>{JSON.stringify(t.args, null, 2)}</pre>
+          </div>
+        ))}
     </div>
   )
 }

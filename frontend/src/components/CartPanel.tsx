@@ -1,3 +1,4 @@
+import { Icon } from './Icon'
 import { api } from '../api'
 import type { Cart } from '../types'
 
@@ -9,7 +10,7 @@ export function CartPanel({ cart, onChanged }: { cart: Cart | null; onChanged: (
   const empty = !cart || cart.items.length === 0
   return (
     <section className="card panel">
-      <h3>🛒 Your cart</h3>
+      <h3><Icon name="basket" /> Your cart</h3>
       {cart?.junk && (cart.junk.week_limit != null || cart.junk.month_limit != null) && (
         <div className="muted small">
           Junk food: {cart.junk.week_used}/{cart.junk.week_limit ?? '∞'} this week · {cart.junk.month_used}/

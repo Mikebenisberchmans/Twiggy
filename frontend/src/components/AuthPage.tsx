@@ -73,7 +73,7 @@ export function AuthPage({ onAuthed }: { onAuthed: (token: string, p: Profile) =
   return (
     <div className="center">
       <form className="card auth" onSubmit={submit}>
-        <h1>🌿 Twiggy</h1>
+        <h1>Twiggy</h1>
         <p className="muted">Order with Genie, safely.</p>
         {signup && (
           <ol className="steps">

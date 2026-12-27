@@ -1,3 +1,4 @@
+import { Icon } from './components/Icon'
 import { useCallback, useEffect, useState } from 'react'
 import { api, tokenStore } from './api'
 import { AuthPage } from './components/AuthPage'
@@ -151,7 +152,7 @@ export default function App() {
               setShowDashboard((v) => !v)
             }}
           >
-            <i aria-hidden="true">▦</i>Dashboard
+            <i><Icon name="bars" /></i>Dashboard
           </button>
           <button
             className={showGroups ? 'on' : ''}
@@ -162,10 +163,10 @@ export default function App() {
               else setShowGroups(true)
             }}
           >
-            <i aria-hidden="true">👥</i>Groups
+            <i><Icon name="group" /></i>Groups
           </button>
           <button className="basket-tab" aria-pressed={basket} onClick={() => { setShowDashboard(false); setShowGroups(false); setBasket(!basket) }}>
-            <i aria-hidden="true">🧺</i>{basket ? 'Chat' : 'Basket'}
+            <i><Icon name="basket" /></i>{basket ? 'Chat' : 'Basket'}
           </button>
           <Pot
             fresh={fresh}

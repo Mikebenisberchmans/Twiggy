@@ -34,7 +34,7 @@ export function GroupInfoTab({ base, version, onChanged, onLeft }: { base: strin
       {action.error && <div className="error" role="alert">{action.error}</div>}
       <h4>Invite</h4>
       <div className="row">
-        <button className="btn" disabled={action.busy} onClick={() => invite(false)}>🔗 Copy invite link</button>
+        <button className="btn" disabled={action.busy} onClick={() => invite(false)}>Copy invite link</button>
         {info.is_admin && <button className="btn ghost" disabled={action.busy} onClick={() => invite(true)}>Reset link</button>}
       </div>
       {link && (

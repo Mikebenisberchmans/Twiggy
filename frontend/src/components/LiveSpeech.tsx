@@ -1,3 +1,4 @@
+import { Icon } from './Icon'
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { api, ApiError } from '../api'
 import { AUTO_STOP_SECONDS, MAX_RECORD_SECONDS, PcmPlayer, play, recogniseEnglish, recogniserCtor, recordWav, type Capture } from '../speech/audio'
@@ -6,7 +7,7 @@ import type { VoicePrefs } from '../types'
 type Phase = 'idle' | 'warming_up' | 'listening' | 'transcribing' | 'thinking' | 'speaking' | 'error'
 
 const LABEL: Record<Phase, string> = {
-  idle: 'Tap the mic to talk',
+  idle: 'Talk to Genie',
   warming_up: 'Waking up voice engine…',
   listening: 'Listening. Tap again when you are done.',
   transcribing: 'Writing down what you said…',
@@ -170,7 +171,7 @@ export function LiveSpeech({
   return (
     <div className={`live ${phase}`} data-phase={phase}>
       <button className="mic" onClick={toggleMic} disabled={phase === 'thinking' || phase === 'transcribing' || (busy && phase !== 'listening')} aria-label={phase === 'listening' ? 'Stop recording' : 'Start recording'}>
-        {phase === 'listening' ? '■' : '🎙️'}
+        <Icon name={phase === 'listening' ? 'stop' : 'mic'} />
       </button>
       <div className="grow">
         <div role="status" className={phase === 'error' ? 'error' : ''}>

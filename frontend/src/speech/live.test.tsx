@@ -46,6 +46,6 @@ test('Live Speech Mode always opens a new chat and only then warms the voice eng
 
   await waitFor(() => expect(screen.queryByText('an older message')).toBeNull())
   expect(localStorage.getItem('twiggy_session')).toBeNull()
-  await screen.findByText('Tap the mic to talk')
+  await screen.findByText('Talk to Genie')
   expect(calls).toContain('/api/voice/warmup')
 })

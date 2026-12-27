@@ -60,11 +60,15 @@ export function Pot({ fresh, onOpen }: { fresh: boolean; onOpen: () => void }) {
 
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
     let strength = 0
+    let drawn = NaN
     gl.setAnimationLoop(() => {
+      if (document.querySelector('.sheet.open, .chat.voice')) return // covered: draw nothing
       const st = s.current
       st.angle += st.spin
       st.spin *= 0.94
       pot.rotation.y = st.angle
+      if (!st.fresh && !st.busy && strength < 0.01 && st.angle === drawn) return // idle and unmoved
+      drawn = st.angle
       strength += ((st.fresh || st.busy ? 1 : 0) - strength) * 0.04
       for (const [i, q] of smoke.entries()) {
         if (!calm) q.t = (q.t + 0.004) % 1

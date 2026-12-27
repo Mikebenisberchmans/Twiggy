@@ -1,3 +1,4 @@
+import { Icon } from '../Icon'
 import { useEffect, useState } from 'react'
 import { api, streamSSE } from '../../api'
 import type { GroupInfo, GroupSummary } from '../../types'
@@ -64,7 +65,7 @@ export function GroupsView({ initialGroup, onClose }: { initialGroup?: string | 
     <main className="groups" aria-label="Your groups">
       <aside className="card panel group-list">
         <div className="row between">
-          <h3>👥 Group chats</h3>
+          <h3><Icon name="group" /> Group chats</h3>
           <button className="btn ghost small" onClick={onClose}>Back to Genie</button>
         </div>
         <form

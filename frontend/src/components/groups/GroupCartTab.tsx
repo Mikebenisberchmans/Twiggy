@@ -22,7 +22,7 @@ export function GroupCartTab({ base, version }: { base: string; version: number 
     <div className="group-body">
       {placed && (
         <div className="card-msg msg">
-          <div className="good-title">✅ Group order placed</div>
+          <div className="good-title">Group order placed</div>
           <OrderTracker orderId={placed} />
         </div>
       )}
