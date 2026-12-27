@@ -313,5 +313,10 @@ h3 > .icon { color: #0ea5e9; } .mic-btn { color: #fff; } .mic-btn .icon, .live .
 
 /* Eight dish photos in orbit */
 .orbit-wrap { width: 260px; height: 260px; } .live.listening .orbit-wrap { --r: 102px; }
-.orbit > span { left: calc(50% - 27px); top: calc(50% - 27px); width: 54px; height: 54px; }
-.orbit img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; border: 2px solid #fff; box-shadow: 0 0 12px var(--blue); animation: spin 9s linear infinite reverse; }
+.orbit > span { left: calc(50% - 13.500px); top: calc(50% - 13.500px); width: 27px; height: 27px; }
+.orbit img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; animation: spin 9s linear infinite reverse; }
+
+/* Tool loader: 8 dishes, 0.5s each, never taller than the text */
+.food-loader { display: inline-grid; width: 1.2em; height: 1.2em; vertical-align: middle; flex: none; }
+.food-loader img { grid-area: 1 / 1; width: 1.2em; height: 1.2em; border-radius: 50%; object-fit: cover; opacity: 0; animation: food 4s ease-in-out infinite both; }
+@keyframes food { 0% { opacity: 0; transform: scale(.4); } 4%, 9% { opacity: 1; transform: scale(1); } 14%, 100% { opacity: 0; transform: scale(.4); } }
