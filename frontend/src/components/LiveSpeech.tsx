@@ -1,3 +1,5 @@
+import type { CSSProperties } from 'react'
+import { FOODS, Food } from './Food'
 import { Icon } from './Icon'
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { api, ApiError } from '../api'
@@ -170,9 +172,16 @@ export function LiveSpeech({
 
   return (
     <div className={`live ${phase}`} data-phase={phase}>
+      <div className="orbit-wrap">
+        <div className="orbit" aria-hidden="true">
+          {FOODS.map((f, i) => (
+            <span key={f.name} style={{ '--a': `${i * 72}deg` } as CSSProperties}><Food i={i} /></span>
+          ))}
+        </div>
       <button className="mic" onClick={toggleMic} disabled={phase === 'thinking' || phase === 'transcribing' || (busy && phase !== 'listening')} aria-label={phase === 'listening' ? 'Stop recording' : 'Start recording'}>
         <Icon name={phase === 'listening' ? 'stop' : 'mic'} />
       </button>
+      </div>
       <div className="grow">
         <div role="status" className={phase === 'error' ? 'error' : ''}>
           {phase === 'error' ? error : LABEL[phase]}
@@ -206,7 +215,7 @@ export function LiveSpeech({
       {phase === 'speaking' && (
         <button className="btn ghost small" onClick={() => { run.current++; silence(); setPhase('idle') }}>Stop speaking</button>
       )}
-      <button className="btn ghost small" onClick={onExit}>{phase === 'error' ? 'Continue in text' : 'Exit voice'}</button>
+      <button className="back-text" onClick={onExit}>← Back to text</button>
     </div>
   )
 }

@@ -1,3 +1,4 @@
+import { FoodLoader } from './Food'
 import { Icon } from './Icon'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, streamSSE, type SseEvent } from '../api'
@@ -274,7 +275,7 @@ export function ChatPanel({
           </div>
         )}
         {items.map((it, i) => {
-          if (it.kind !== 'tool') return <Item key={i} item={it} busy={busy} onConfirm={confirmOrder} onChange={() => setInput('Change: ')} />
+          if (it.kind !== 'tool') return <Item key={i} item={it} busy={busy} onConfirm={confirmOrder} onChange={() => { setInput('Change: '); if (live) onExitLive() }} />
           // One strip per turn, drawn where that turn's latest call is.
           let end = items.findIndex((x, j) => j > i && x.kind === 'user')
           if (end < 0) end = items.length
@@ -283,7 +284,7 @@ export function ChatPanel({
           while (start > 0 && items[start - 1].kind !== 'user') start--
           return <ToolStrip key={i} traces={items.slice(start, i + 1).flatMap((x) => (x.kind === 'tool' ? [x.trace] : []))} />
         })}
-        {busy && <div className="typing muted small">Genie is working…</div>}
+        {busy && <div className="typing muted small"><FoodLoader /> Genie is working…</div>}
         <div ref={bottomRef} />
       </div>
       {live && (
@@ -294,7 +295,8 @@ export function ChatPanel({
           onUtterance={(text) => send(text, undefined, true)}
           onEdit={(text) => {
             setInput(text)
-            inputRef.current?.focus()
+            onExitLive()
+            setTimeout(() => inputRef.current?.focus())
           }}
           onExit={onExitLive}
         />
@@ -400,7 +402,7 @@ function Item({
 }
 
 function ToolRow({ trace }: { trace: ToolTrace }) {
-  const icon = trace.status === 'running' ? '…' : trace.status === 'ok' ? '✓' : '✗'
+  const icon = trace.status === 'running' ? <FoodLoader /> : trace.status === 'ok' ? '✓' : '✗'
   const err = trace.status === 'error' ? ((trace.data?.error as { code?: string })?.code ?? 'error') : ''
   return (
     <span className={`tool ${trace.status}`}>
