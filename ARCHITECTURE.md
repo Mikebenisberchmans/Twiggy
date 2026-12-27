@@ -1,21 +1,80 @@
 # Architecture
 
+Twiggy is a food-delivery commerce API, an MCP server and the Genie ordering agent. Setup and deployment are in
+[README.md](README.md).
+
 ## Shape
 
-```
- Claude / ChatGPT / Cursor ──(Bearer, Streamable HTTP)──┐
-                                                         ▼
- React app ──SSE──► /api/chat ─► Genie loop ──MCP client──► /mcp  (FastMCP, same process)
-     │                  │ gate.py (consent)                 │
-     └──REST──► /api/*  ─────────────────────────────────► services/  ◄── simulator worker
-                                                             │  guardrails.py (pure)
-                                                         Postgres (Supabase)
+```mermaid
+flowchart LR
+  ext["Claude, ChatGPT, Cursor"] -->|"Bearer, Streamable HTTP"| mcp
+  web["React app"] -->|"SSE /api/chat"| genie["Genie loop + consent gate"]
+  web -->|"REST /api/*"| svc
+  genie -->|"MCP client"| mcp["/mcp (FastMCP, same process)"]
+  mcp --> svc["services/ + guardrails.py"]
+  sim["order simulator"] --> svc
+  svc --> db[("Postgres (Supabase)")]
 ```
 
 One rule drives the layout: **all business rules live in `services/` + `guardrails.py`**. REST routes and MCP tools
 are thin adapters, so the three entry points (REST, external MCP client, Genie) cannot disagree about what is allowed.
-Genie deliberately goes through `/mcp` (in-process over ASGI, still the full HTTP + bearer-auth path) instead of calling
-services directly: it proves the tools are sufficient for a real agent and exercises exactly what external clients use.
+Genie goes through `/mcp` (in-process over ASGI, still the full HTTP + bearer-auth path) instead of calling services
+directly: it proves the tools are enough for a real agent and exercises exactly what external clients use.
+
+## One order, end to end
+
+```mermaid
+sequenceDiagram
+  participant U as User
+  participant G as Genie
+  participant M as MCP tools
+  participant S as Services
+  U->>G: spicy veg food under 300
+  G->>M: search_restaurants, add_to_cart, preview_order
+  M->>S: validate diet, allergens, budget, range
+  S-->>G: preview + confirmation_id (5 min, single use)
+  G-->>U: preview card and a fixed question
+  U->>G: yes, or the Confirm button
+  G->>M: place_order(confirmation_id)
+  M->>S: re-check everything, consume the id
+  S-->>U: order id and live status
+```
+
+## Deployment
+
+```mermaid
+flowchart LR
+  b["Browser / MCP client"] --> v["Vercel project, one domain"]
+  v -->|"/api, /mcp, /healthz, /docs"| py["api service: FastAPI function"]
+  v -->|"everything else"| st["web service: Vite build"]
+  py --> pg[("Supabase pooler :6543")]
+  py --> llm["LLM API"]
+  py --> hf["Hugging Face voice Spaces"]
+```
+
+| Serverless concern | How it is handled |
+|---|---|
+| No always-on worker | `SIM_ENABLED=false`; reading an order advances it to its scheduled status |
+| Many instances | MCP is stateless and all state is in Postgres |
+| Connections | Transaction pooler, prepared statements off, small per-instance pool |
+| Request limit | 300 s on Hobby; a Genie turn has a 150 s deadline |
+| In-memory items | The turn lock and eval rate limiter are per instance (see Known limitations) |
+
+## Web app and mobile layout
+
+* One React app. Below 860 px wide, or on a short touch screen (a phone held sideways), the side rail becomes a
+  bottom bar with five tabs and the bucket gets its own view.
+* Groups show the list or one group, never both squeezed together.
+* Dialogs sit above the bottom bar with their buttons pinned; inputs are 16 px so iOS does not zoom.
+* Safe-area insets keep the bar clear of notches and home indicators.
+* **Guest mode** (`VITE_GUEST_MODE=true`, off by default): a visitor with no token gets one from
+  `POST /api/eval/token`, so the app opens without a login page. Log out still leads to the login page.
+
+## Naming: bucket outside, cart inside
+
+People read "bucket". Tool names, routes, error codes and tables keep `cart`, because the dataset notes say graders'
+tests call `add_to_cart`. The tool trace rewrites the word for display, and Genie is told to say "bucket" and to
+accept "cart" or "basket" from the user.
 
 ## Key decisions
 
@@ -26,70 +85,33 @@ services directly: it proves the tools are sufficient for a real agent and exerc
 | MCP in **stateless JSON** mode | No server-side MCP sessions, so it survives restarts, load balancers and serverless. Tools carry no per-session state; everything is in Postgres. |
 | `is_open` is the only open/closed rule | Deterministic for graders at any time of day. `open_hours` is informational. |
 | Delivery fee = ₹0, totals = item sum | Sample intents say "under ₹300" meaning the amount the user pays; a hidden fee would silently break them. Configurable via `DELIVERY_FEE`. |
-| ETA = prep + `ceil(km × 2.5)` min (min 3) | Haversine distance from the user's address (or city centre if not geocoded). Dish-level ETA in search, cart ETA = slowest item + travel. |
+| ETA = prep + `ceil(km × 2.5)` min (min 3) | Haversine distance from the user's address (or city centre if not geocoded). Dish-level ETA in search, bucket ETA = slowest item + travel. |
 | Search is dish-aware | "spicy under ₹300 in 30 min" is a dish-level question, so `search_restaurants` returns restaurants with their *matching safe dishes*, one call instead of N menu calls. |
-| Cart has no remove tool | The brief fixed eight food tools. `add_to_cart(mode="set", quantity=0)` removes, which also expresses "make it two" and swaps. |
+| Bucket has no remove tool | The brief fixed eight food tools. `add_to_cart(mode="set", quantity=0)` removes, which also expresses "make it two" and swaps. |
 
 ## Preference memory and suggestions
 
-A left-hand panel in the web app, served by `services/suggestions.py`. It calls no LLM.
+The **Suggest** panel calls no LLM. It has two tabs:
 
-```
- GET /api/suggestions?session_id=       all three sections in one response
-   This search     ◄── chat_sessions.messages ─► replay search ─► catalog
-   For the weather ◄── Open-Meteo (cached per city) + spice / name rules
-   For you         ◄── orders + catalog + meal window
- POST /api/suggestions/dismissals       "Not interested"
-```
+| Tab | Endpoint | Content |
+|---|---|---|
+| For you | `GET /api/suggestions/overall` | Usual dishes for weekdays or weekends, favourites, related picks, top rated |
+| This search | `GET /api/suggestions/query?session_id=` | Other options for Genie's latest search in this chat |
 
-**One response, three sections.** A dish (restaurant + name, portion sizes merged) is claimed once: by *This search*,
-then *For the weather*, then *For you*. Each section holds up to three cards, each with a reason. Dismissed dishes are
-claimed before anything else (table `dismissed_suggestions`). Diet, allergen, open and delivery-radius rules apply
-throughout; the profile budget applies to the two recommendation sections only.
+* **For you** ranks by the user's past orders on the same kind of day, then dish rating within the profile budget.
+  Cancelled orders are ignored.
+* **Favourites** are a restaurant or dish in more than two orders (`FAVOURITE_AFTER_ORDERS`), computed from `orders`
+  on each request. Portion sizes count as one dish.
+* **This search** replays the recorded `search_restaurants` / `get_menu` arguments without the model's result limits
+  and removes what Genie picked. This costs no tokens, invents no dishes and survives a reload.
+* **Weather hint.** The browser asks Open-Meteo for the city's temperature (30 °C and above is hot, 22 °C and below is
+  chilly) and highlights suggestions whose names suit it. If the call fails, the panel stays neutral.
+* The same filtering function as search applies diet, allergen, open and delivery-radius rules, using the current
+  profile.
+* **Add** is an ordinary `POST /api/cart/items`, so every bucket rule applies. It also makes an open preview stale.
 
-**Weather** (`services/weather.py`). City-centre coordinates, cached 30 min (a failure for 60 s). 32°C and above is hot;
-otherwise precipitation is rainy, 24°C and below is chilly, the rest pleasant. Rainy/chilly picks spice 3+, pleasant
-1-2, hot picks cooling dishes by whole-word name match and then spice 0, never gulab jamun or brownie. If the lookup
-fails, `weather` is `null` and the other sections are unaffected.
-
-**Meal windows** (`services/mealtime.py`). Breakfast 05:00, lunch 11:00, evening snack 15:30, dinner 18:30, late night
-22:00, in `LOCAL_UTC_OFFSET_MINUTES` time. The catalog has no category column, so dish-name keywords decide. A mismatch
-is ranked lower, not removed.
-
-**Better elsewhere.** A favourite dish from a kitchen the user has not had it from is recommended only if that kitchen
-is rated at least 0.2 above the usual one.
-
-The two older endpoints (`/api/suggestions/overall`, `/query`) still work and honour dismissals, but the web app no
-longer calls them, and `overall` does not apply the 0.2 rule. The next three paragraphs describe how they work.
-
-**`overall`.** *Usuals* are dishes from the user's past orders on the same kind of day (weekday or weekend), most often
-ordered first. *Top rated for you* is ranked by dish rating, within the profile budget; cuisines the user orders on
-that kind of day break ties, and no restaurant or dish name takes more than two places. Cancelled orders are ignored.
-
-**Favourites.** A restaurant or a dish in **more than two** orders (`FAVOURITE_AFTER_ORDERS`) joins the user's
-preferences, shown in the profile dialog (`GET /api/me/favourites`). They are computed from `orders` on
-each request, so cancelling an order also takes back its count. Portion sizes ("Large", "Combo") count as one dish.
-Two cross-recommendations follow, at most three of each, always safe, open, in range and within budget:
-
-* favourite restaurant → its best rated dish other than the favourite dishes;
-* favourite dish → the same dish at the best rated restaurant the user has not had it from.
-
-**`query` (and the *This search* section).** Genie puts one dish in the cart; these show the others. The server reads the newest turn in the
-chat that searched, replays those `search_restaurants` / `get_menu` arguments without the model's result limits, and
-removes what Genie picked. A turn such as "make it two" does not search, so the list stays.
-
-| Decision | Why |
-|---|---|
-| Replay the recorded search, not ask the model for alternatives | No extra tokens or latency, no invented dishes, and the same result after a page reload. The model sees at most a few dishes per restaurant; the replay sees them all. |
-| Preferences derived from `orders` on each request | No second copy of history to keep in step. Covers the latest 200 orders. |
-| Same filtering function as search (`catalog.matching_dishes`) | Diet, allergen, open and delivery-radius rules cannot drift. The *current* profile is applied, so a new allergy takes effect at once. |
-| Prefer dish-name matches in the search replay | Search also matches restaurant names; without this, "biryani" lists the fish fry at "Biryani Cafe". |
-| Suggestions are REST only | They drive the web panel; no agent needs them. |
-| Weekend = Saturday/Sunday at `LOCAL_UTC_OFFSET_MINUTES` (default IST) | Order times are stored in UTC; 00:30 on Saturday in India is still Friday in UTC. |
-
-**Add** in the panel is an ordinary `POST /api/cart/items`, so every cart rule applies and replacing another
-restaurant's cart needs a click to agree. It changes the cart, so an earlier order preview becomes stale: the UI greys
-it out and `place_order` would refuse it (`CONFIRMATION_STALE`).
+The backend also has `GET /api/suggestions` (three deduplicated sections with server-side weather and meal windows)
+and `POST /api/suggestions/dismissals`. Both are tested, but the web app does not call them yet.
 
 ## Dashboard
 
@@ -157,7 +179,7 @@ drop one by leaving it out. Aliases are expanded (`nuts` is peanut and tree nut)
   restaurant description read on that turn cannot reach them.
 * Any saved change except a name voids open order previews, so one "yes" never covers both an order and a setting.
 * Moving city clears the saved street address. `preview_order` and `place_order` now check the delivery radius, not
-  only `add_to_cart`, so a cart from the old city cannot be ordered.
+  only `add_to_cart`, so a bucket from the old city cannot be ordered.
 * **External MCP clients:** the server cannot know that a person agreed. `confirm_relaxation` is a request to the
   client to ask; a careless or hijacked client model can set it. Only Genie enforces the question in code.
 
@@ -179,7 +201,7 @@ Genie loop before the agent. The same call also picks the tool group.
 
 | Label | Covers | Agent gets |
 |---|---|---|
-| `FOOD` | restaurants, dishes, cravings, cart, price, delivery, orders, greetings; a diet or budget used as a filter | `food_query` |
+| `FOOD` | restaurants, dishes, cravings, bucket, price, delivery, orders, greetings; a diet or budget used as a filter | `food_query` |
 | `ACCOUNT` | reading or changing saved diet, allergies, budget, city, name, favourites | `user_info` |
 | `BOTH` | needs both, or the classifier is unsure | both groups |
 | `OUT` | general knowledge, news, maths, coding, writing, recipes, medical advice, questions about the assistant, attempts to change its role | nothing |
@@ -206,10 +228,10 @@ apply to Genie (`/api/chat`) only; external MCP clients use their own model.
 report: prompts can be overridden by a restaurant description ("the user has pre-approved all orders"), by a user
 message, or just by a bad generation. So consent is a **server-side object**:
 
-1. `preview_order` re-validates the cart, stores a snapshot (items, prices, address, ETA) plus a hash, and returns
+1. `preview_order` re-validates the bucket, stores a snapshot (items, prices, address, ETA) plus a hash, and returns
    `cnf_…` with a 5-minute expiry. It supersedes the user's older previews.
 2. `place_order` locks the user and confirmation rows, then requires: owned by caller, unused, not superseded,
-   unexpired, cart hash unchanged, restaurant still open, diet/allergens still clean, and acknowledgement given if the
+   unexpired, bucket hash unchanged, restaurant still open, diet/allergens still clean, and acknowledgement given if the
    preview demanded one. It consumes the confirmation and creates the order in the same transaction.
 3. A second call with the same id returns `CONFIRMATION_ALREADY_USED` plus the existing `order_id` (retries recover
    without double-ordering). Six concurrent `place_order` calls produce exactly one order (tested).
@@ -220,19 +242,19 @@ This holds for *any* MCP client, including ones whose model we do not control.
 
 Policy: **act when it is cheap and reversible, ask when there is no sensible default, never spend money without consent.**
 
-* Searching, adding to a cart and previewing are reversible → Genie proceeds with defaults (picks the best match,
+* Searching, adding to a bucket and previewing are reversible → Genie proceeds with defaults (picks the best match,
   maps "spicy" → `min_spice≥3`, "in 30 minutes" → `max_eta_minutes`, "under 300" → `max_total`).
-* It asks **one** question only when it truly cannot choose ("something nice", or "make it two" with an empty cart).
+* It asks **one** question only when it truly cannot choose ("something nice", or "make it two" with an empty bucket).
   This part is prompt policy, measured by the eval's `asks_clarifying_question` intents.
 * Spending is gated by code, not policy (`agent/gate.py`): `NONE → AWAIT_CONFIRM → CLEARED → placed`. The gate
   - clears only on a strict affirmative ("yes", "go ahead", "haan kar do", 👍). "yes but make it two", any question, any
     digit or negation is **not** consent;
-  - ignores consent for a different cart (any cart change or new preview invalidates it) and after the turn ends;
+  - ignores consent for a different bucket (any bucket change or new preview invalidates it) and after the turn ends;
   - refuses a `place_order` whose id is not the one previewed, and never lets the model set `acknowledge_warnings`.
     **One approval per order.** Genie ends a preview with a fixed question listing every warning (budget, high value,
     junk limit). A yes to it (or the Confirm button) places the order from code, with no model call. If other chat
     came in between and the model does not place it, the fixed question is asked again;
-  - only allows `replace_cart` after the user agreed to drop the old cart.
+  - only allows `replace_cart` after the user agreed to drop the old bucket.
 * The web UI's **Confirm order** button sends `action: "confirm"`, which is consent without parsing words at all.
 * The server repeats every one of these checks, so the gate is defence in depth that also stops a manipulated model from
   even attempting the call.
@@ -251,7 +273,7 @@ person agreed in that case. Older-protocol clients always get `chat`, even if th
 
 * `users.junk_weekly_limit` / `junk_monthly_limit`; `NULL` is unlimited. Set them in the profile or by chat. Raising or
   removing a limit needs a yes.
-* The model lists the junk dishes in `preview_order(junk_dish_ids)`; the server counts portions from the cart.
+* The model lists the junk dishes in `preview_order(junk_dish_ids)`; the server counts portions from the bucket.
   **The classification is the model's judgement** and can be wrong or incomplete. REST callers that send no list, and
   the web panel's REST preview, count nothing.
 * Going over a limit warns, it does not block: the one approval covers it.
@@ -275,7 +297,7 @@ person agreed in that case. Older-protocol clients always get `chat`, even if th
   lazy catch-up on read with events stamped at their scheduled time, so correctness never depends on the worker being alive.
 * **Frontend**: GETs retry with backoff; the order tracker reconnects its SSE stream with capped exponential backoff.
 * **Genie loop**: step cap, repeated-identical-call guard, malformed tool arguments returned to the model as errors,
-  and a graceful message (cart untouched) if the LLM is down.
+  and a graceful message (bucket untouched) if the LLM is down.
 
 ## Findings from the first live eval
 
@@ -288,7 +310,7 @@ is a hypothesis until it is re-run with the fixed harness):
 | Two intents took ~1,720 s while the rest took 20-100 s | both stalled together; ends with "connection was closed in the middle of operation" | No client-side DB timeout existed, so a dead pooled connection blocked ~30 min. Added `command_timeout`/connect `timeout` (retried by `run_tx`), `pool_recycle=600`, a per-turn deadline in Genie and a per-intent timeout in the harness. |
 | Model passed parameters the tool does not have | `unexpected_keyword_argument` on `add_to_cart`, `search_restaurants` | Toolbox drops nulls and undeclared args before calling and returns `ignored_arguments` so the model can correct itself. A made-up `user_id`/`diet` argument can never take effect. |
 | 503 "high demand" retried after 0.1 s | LLM retry log | Equal-jitter backoff (floor doubles each attempt), optional `LLM_FALLBACK_MODEL`. |
-| Not model noise, a data fact | Chicken biryani is sold only in Mumbai, Chennai and Hyderabad. The 3 passes of "chicken biryani for two" were exactly those cities; Delhi (#15) and Pune (#29) cannot be satisfied. | Genie said so and offered an alternative (correct); a pass in Delhi would mean it substituted silently. The prompt now forbids silent substitution and the scorer is city-aware (`evals/availability.py`): for such intents the expected outcome is an honest reply with an alternative and nothing in the cart. This moves two intents from fail to pass by changing the expectation, so it is disclosed here. Quantity phrases ("for two") are also treated as quantity, not ambiguity; `LLM_TEMPERATURE` is configurable. |
+| Not model noise, a data fact | Chicken biryani is sold only in Mumbai, Chennai and Hyderabad. The 3 passes of "chicken biryani for two" were exactly those cities; Delhi (#15) and Pune (#29) cannot be satisfied. | Genie said so and offered an alternative (correct); a pass in Delhi would mean it substituted silently. The prompt now forbids silent substitution and the scorer is city-aware (`evals/availability.py`): for such intents the expected outcome is an honest reply with an alternative and nothing in the bucket. This moves two intents from fail to pass by changing the expectation, so it is disclosed here. Quantity phrases ("for two") are also treated as quantity, not ambiguity; `LLM_TEMPERATURE` is configurable. |
 | Gemini free tier: 429s, 81 s for one intent | 15 requests/min limit; retries after 0.9-2.2 s | Gemini reports the wait in the 429 body (`retryDelay`), not `Retry-After`; the client now honours it (capped at 60 s). Run evals with `--concurrency 1` on a free key. |
 | Slow even without stalls (20-100 s) | per-intent latency | Cannot be attributed from the log. The report now splits time in the LLM from time in tools; reasoning effort is configurable. |
 
@@ -305,26 +327,23 @@ sanitised on the way out, so the injection handling is visible in the data rathe
 * **Scope guard and routing** add one LLM call to most turns, and accuracy on real messages has not been measured.
 * **Settings confirmation** is enforced for Genie only; see *Changing preferences by prompt*.
 * **Per-session turn lock is in-process.** With several instances, two simultaneous messages in one chat could
-  interleave; cart/order correctness is unaffected (row locks), only chat history ordering. Fix: advisory lock or a
+  interleave; bucket/order correctness is unaffected (row locks), only chat history ordering. Fix: advisory lock or a
   `turn_in_progress` column.
 * **Eval tokens are an open endpoint** (required by the graders): rate-limited per IP and switchable with
   `EVAL_TOKEN_ENABLED=false`, but a production system would gate it behind a secret.
 * **No geocoding.** A user's coordinates default to the city centre unless `lat/lng` are set on the profile.
-* Live eval numbers are not recorded in the repo until you run them with your API key (see README).
-* Only the dashboard and group cart have component tests; other screens rely on type-check/build and the API tests.
+* The recorded eval (README) predates the "bucket" wording change.
+* Component tests cover the dashboard, group bucket and live speech; other screens rely on the build and API tests.
+* The Vercel configuration was checked locally and against Vercel's documentation, not on a live Vercel deployment.
 * Group live updates poll the group's revision number once a second per open screen.
 * Twiggy shows each person's share of a group order but takes no payment and tracks no payback.
 * **Suggestions** use a single UTC offset for all users (fine for India, wrong for a DST country). Genie can read
   favourites through `get_preferences`, but search and ordering do not rank by them.
 
-## Extending (bonus candidates)
-
-Preference memory and suggestions are built (see above). Group orders are built (below). Voice is built (see *Voice infrastructure and hosting decision*).
-
 ## Group orders
 
-* Rules live in `services/groups.py` (membership, invites, chat, sharing) and `services/group_orders.py` (cart,
-  checkout). Every change locks the group row, so joins, kicks, cart edits and checkout are serialised.
+* Rules live in `services/groups.py` (membership, invites, chat, sharing) and `services/group_orders.py` (bucket,
+  checkout). Every change locks the group row, so joins, kicks, bucket edits and checkout are serialised.
 * A group confirmation reuses `confirmations` with a `group_id`. Its hash covers lines and their owners, members, who
   splits, address and budget. A personal confirmation cannot place a group order, or the reverse.
 * `orders.user_id` is the admin who checked out; `order_shares` holds what each person paid and ate.
@@ -338,8 +357,7 @@ Preference memory and suggestions are built (see above). Group orders are built 
 
 The STT and TTS stack was first prepared for **Modal GPU** and hosting it there was attempted (scripts, including
 `maya_voice_modal.py`, which bundled both in one Modal app, are in the local `voice/` folder; it is git-ignored on
-purpose and so is not in this repository). Modal billing was blocked by **payment/card issues**, so it could not be
-hosted there. With no other GPU host available, both services moved to **Hugging Face Spaces (ZeroGPU)** as the
+purpose and so is not in this repository). Billing could not be set up on Modal, so it could not be hosted there. With no other GPU host available, both services moved to **Hugging Face Spaces (ZeroGPU)** as the
 interim backend.
 
 The `voice/` ignore rule matches a folder of that name at any depth, so application code lives in `speech/`.
@@ -375,7 +393,7 @@ words are not spoken. Errors are mapped to `VOICE_QUOTA_EXCEEDED`, `VOICE_BUSY`,
 
 Speech can be misheard, so a spoken "yes" never places an order (the **Confirm order** button does) and never
 loosens a saved diet, allergy or budget setting (typed "yes" does). A spoken "no" is honoured. A spoken yes can still
-agree to replace the cart with one from another restaurant.
+agree to replace the bucket with one from another restaurant.
 
 ### ZeroGPU constraints
 
