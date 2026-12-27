@@ -284,7 +284,7 @@ export function ChatPanel({
           while (start > 0 && items[start - 1].kind !== 'user') start--
           return <ToolStrip key={i} traces={items.slice(start, i + 1).flatMap((x) => (x.kind === 'tool' ? [x.trace] : []))} />
         })}
-        {busy && <div className="typing muted small"><FoodLoader /> Genie is working…</div>}
+        {busy && <div className="typing muted small">Genie is working…</div>}
         <div ref={bottomRef} />
       </div>
       {live && (
