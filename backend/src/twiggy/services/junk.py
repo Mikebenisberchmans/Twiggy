@@ -1,7 +1,7 @@
 """Junk-food limits and history.
 
-The ordering model says which dishes in the cart are junk; the server counts portions from the
-cart, so the model never supplies a number. Weeks start on Monday and months on the 1st, in
+The ordering model says which dishes in the bucket are junk; the server counts portions from the
+bucket, so the model never supplies a number. Weeks start on Monday and months on the 1st, in
 ``LOCAL_UTC_OFFSET_MINUTES`` time. Cancelled orders do not count. No limit means unlimited.
 """
 

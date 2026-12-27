@@ -143,7 +143,7 @@ async def decide(
     )
 
 
-# ---------------------------------------------------------------------------------- cart
+# ---------------------------------------------------------------------------------- bucket
 @router.get("/groups/{gid}/restaurants", response_model=SearchResult)
 async def search(
     uid: UserId,

@@ -13,8 +13,8 @@ the warnings and the question itself, and a yes that answers it places the order
 Loosening a saved preference uses the same idea: the server reports it as pending, the loop asks
 a fixed question, and only a plain "yes" to that question sends ``confirm_relaxation=true``.
 
-Any cart change, a new preview, or a non-affirmative message invalidates earlier consent, so
-"yes" can never be re-used for a different cart. The MCP server independently re-checks all of
+Any bucket change, a new preview, or a non-affirmative message invalidates earlier consent, so
+"yes" can never be re-used for a different bucket. The MCP server independently re-checks all of
 this (confirmation id, staleness, acknowledgement); the gate is defence in depth that also stops
 a prompt-injected model from even trying.
 """
@@ -120,7 +120,7 @@ class GateState:
     direct: bool = False  # this turn's yes answered it, so no model is needed
     warnings: list[str] = field(default_factory=list)
     junk_warning: bool = False
-    replace_ok_for: str | None = None  # dish id the user agreed to switch carts for
+    replace_ok_for: str | None = None  # dish id the user agreed to switch buckets for
     conflict_dish: str | None = None
     pending_prefs: dict[str, Any] | None = None  # asked about, not yet agreed
     pending_changes: list[str] = field(default_factory=list)  # the same, in words
@@ -196,7 +196,7 @@ def on_user_message(
         if not button_confirm and is_refusal(text):
             return say("pref_declined", language)
 
-    # Agreement to drop the current cart for another restaurant (not an order, so voice counts).
+    # Agreement to drop the current bucket for another restaurant (not an order, so voice counts).
     agreed = button_confirm or heard_yes
     state.replace_ok_for = state.conflict_dish if (agreed and state.conflict_dish) else None
     if not agreed:
@@ -261,7 +261,7 @@ def on_tool_result(
             state.conflict_dish = None
         elif (data.get("error") or {}).get("code") == "CART_RESTAURANT_CONFLICT":
             state.conflict_dish = str(args.get("dish_id", "")).upper() or None
-            _reset_order_flow(state)  # a "yes" now answers the cart question, not the order
+            _reset_order_flow(state)  # a "yes" now answers the bucket question, not the order
     elif (name in PLACES and ok) or (
         name in PLACES
         and (data.get("error") or {}).get("code")
@@ -310,7 +310,7 @@ def check_tool_call(
             return args, _refusal(
                 "USER_CONFIRMATION_REQUIRED",
                 "The user has not said yes to the current order preview in their latest message. "
-                "Show the cart preview and ask: shall I place this order? Do not call place_order "
+                "Show the bucket preview and ask: shall I place this order? Do not call place_order "
                 "until they reply yes.",
             )
         if args.get("confirmation_id") != state.confirmation_id or name != place_tool(state):

@@ -1,4 +1,4 @@
-"""The shared cart of a group and its checkout.
+"""The shared bucket of a group and its checkout.
 
 Anyone in the group adds; members remove only their own, the admin anyone's. Each dish is checked
 against the diet and allergens of whoever added it. Only the admin can check out, with the same
@@ -200,7 +200,7 @@ async def menu(
     return await catalog.get_menu(session, p, restaurant_id)
 
 
-# ------------------------------------------------------------------------------ cart
+# ------------------------------------------------------------------------------ bucket
 async def view_cart(session: AsyncSession, user_id: uuid.UUID, group_id: str) -> GroupCartOut:
     group, _ = await groups.require_member(session, user_id, group_id)
     p = to_profile(await get_user(session, user_id))
@@ -344,7 +344,7 @@ async def add_item(
         raise GuardrailViolation(violations[0].message, code=violations[0].code)
     if c.restaurant is not None and c.restaurant.id != restaurant.id:
         raise Conflict(
-            f"The group cart has items from {c.restaurant.name}. A cart holds one restaurant; "
+            f"The group bucket has items from {c.restaurant.name}. A bucket holds one restaurant; "
             "the admin can clear it to switch.",
             code="GROUP_CART_RESTAURANT_CONFLICT",
         )
@@ -357,7 +357,7 @@ async def add_item(
         )  # fmt: skip
     if sum(x.item.quantity for x in c.lines) - before + new_qty > s.max_cart_items:
         raise ValidationFailed(
-            f"A cart holds at most {s.max_cart_items} items", code="CART_TOO_LARGE"
+            f"A bucket holds at most {s.max_cart_items} items", code="CART_TOO_LARGE"
         )
     if existing is None:
         session.add(
@@ -381,7 +381,7 @@ async def clear_cart(session: AsyncSession, user_id: uuid.UUID, group_id: str) -
     group = await groups.require_admin(session, user_id, group_id)
     await session.execute(delete(GroupCartItem).where(GroupCartItem.group_id == group.id))
     who = groups.display_name(await get_user(session, user_id))
-    await groups.post(session, group.id, user_id, f"{who} cleared the cart")
+    await groups.post(session, group.id, user_id, f"{who} cleared the bucket")
     return await view_cart(session, user_id, group_id)
 
 
@@ -389,7 +389,7 @@ async def clear_cart(session: AsyncSession, user_id: uuid.UUID, group_id: str) -
 def _check_orderable(c: GroupCart, p: Profile) -> None:
     """Live rules that must hold at preview and again at placement."""
     if not c.lines or c.restaurant is None:
-        raise ValidationFailed("The group cart is empty", code="CART_EMPTY")
+        raise ValidationFailed("The group bucket is empty", code="CART_EMPTY")
     if not c.restaurant.is_open:
         raise GuardrailViolation(f"{c.restaurant.name} is closed", code="RESTAURANT_CLOSED")
     if reason := out_of_area(p, c.restaurant):
@@ -415,7 +415,7 @@ async def preview_order(
     group = await groups.require_admin(session, user_id, group_id)
     c = await load(session, group)
     if not c.lines:
-        raise ValidationFailed("The group cart is empty", code="CART_EMPTY")
+        raise ValidationFailed("The group bucket is empty", code="CART_EMPTY")
     p = group_profile(to_profile(await get_user(session, user_id)), group)
     _check_orderable(c, p)
     assert c.restaurant is not None
@@ -429,7 +429,7 @@ async def preview_order(
     junk_ids = {d.strip().upper() for d in junk_dish_ids or []}
     if unknown := sorted(junk_ids - {x.dish.id for x in c.lines}):
         raise ValidationFailed(
-            f"junk_dish_ids not in the cart: {', '.join(unknown)}", code="JUNK_DISH_NOT_IN_CART"
+            f"junk_dish_ids not in the bucket: {', '.join(unknown)}", code="JUNK_DISH_NOT_IN_CART"
         )
     for x in c.lines:
         if x.dish.id in junk_ids:
@@ -537,12 +537,12 @@ async def check_confirmation(
     conf = await orders.load_confirmation(session, user_id, confirmation_id, group_id=gid)
     c = await load(session, group)
     if not c.lines:
-        raise GuardrailViolation("The group cart is empty", code="CONFIRMATION_STALE")
+        raise GuardrailViolation("The group bucket is empty", code="CONFIRMATION_STALE")
     p = group_profile(to_profile(await get_user(session, user_id)), group)
     split_ids = [uuid.UUID(i) for i in conf.snapshot["split_ids"]]
     if _hash(c, p, split_ids) != conf.cart_hash:
         raise GuardrailViolation(
-            "The group cart or its members changed after the preview. Preview again.",
+            "The group bucket or its members changed after the preview. Preview again.",
             code="CONFIRMATION_STALE",
         )
     _check_orderable(c, p)

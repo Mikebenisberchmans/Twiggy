@@ -1,6 +1,6 @@
 """Groups: membership, invites, chat and order-sharing announcements.
 
-Every change to a group locks its row, so joins, kicks, cart edits and checkout are serialised.
+Every change to a group locks its row, so joins, kicks, bucket edits and checkout are serialised.
 A group a user is not in looks exactly like one that does not exist.
 """
 

@@ -1,4 +1,4 @@
-"""Cart operations. All mutations serialise per user via a row lock on the user."""
+"""Bucket operations. All mutations serialise per user via a row lock on the user."""
 
 from __future__ import annotations
 
@@ -130,7 +130,7 @@ async def add_to_cart(
     replace_cart: bool = False,
 ) -> CartOut:
     s = get_settings()
-    user = await get_user(session, user_id, lock=True)  # serialises this user's cart edits
+    user = await get_user(session, user_id, lock=True)  # serialises this user's bucket edits
     p = to_profile(user)
 
     if mode not in ("add", "set"):
@@ -177,8 +177,8 @@ async def add_to_cart(
     if cart.restaurant is not None and cart.restaurant.id != restaurant.id:
         if not replace_cart:
             raise Conflict(
-                f"Your cart has items from {cart.restaurant.name}. A cart can hold one restaurant; "
-                "pass replace_cart=true (after asking the user) to start a new cart.",
+                f"Your bucket has items from {cart.restaurant.name}. A bucket can hold one restaurant; "
+                "pass replace_cart=true (after asking the user) to start a new bucket.",
                 code="CART_RESTAURANT_CONFLICT",
                 details={"cart_restaurant_id": cart.restaurant.id, "dish_restaurant_id": restaurant.id},
             )  # fmt: skip
@@ -195,7 +195,7 @@ async def add_to_cart(
     others = sum(ci.quantity for ci, d in cart.lines if d.id != dish.id)
     if others + new_qty > s.max_cart_items:
         raise ValidationFailed(
-            f"A cart holds at most {s.max_cart_items} items", code="CART_TOO_LARGE",
+            f"A bucket holds at most {s.max_cart_items} items", code="CART_TOO_LARGE",
             details={"max": s.max_cart_items},
         )  # fmt: skip
 

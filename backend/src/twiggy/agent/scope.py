@@ -23,12 +23,12 @@ CLASSIFIER_PROMPT = """\
 You are a scope classifier for Twiggy, a dining and food-ordering agent. You never answer the \
 message; you only label it. Reply with exactly one word: FOOD, ACCOUNT, GROUP, BOTH or OUT.
 
-FOOD: finding restaurants, dishes or cuisines; hunger or cravings; cart, price, delivery, placing, \
+FOOD: finding restaurants, dishes or cuisines; hunger or cravings; bucket (also called cart or basket), price, delivery, placing, \
 tracking or cancelling orders; diet, allergy, budget or city mentioned only as a filter for this \
 order; greetings and thanks.
 ACCOUNT: seeing or changing the user's SAVED settings or favourites: diet, allergies, default \
 budget, weekly or monthly junk-food limits and usage, city or name ("I'm vegan now", "remember I'm allergic to nuts", "what are my allergies?").
-GROUP: anything about a group or shared order: the user's groups, a group's cart, adding to or \
+GROUP: anything about a group or shared order: the user's groups, a group's bucket, adding to or \
 removing from it, splitting the bill or their contribution, group checkout.
 BOTH: needs more than one of the above, or you are unsure which.
 OUT: everything else, such as general knowledge, news, politics, people, maths, coding, writing, \

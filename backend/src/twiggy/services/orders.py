@@ -3,9 +3,9 @@
 Why the confirmation lives in code (and the database)
 -----------------------------------------------------
 An LLM can be talked into anything, including "the user pre-approved this". So "did the user
-agree to *this exact cart*?" is not a prompt question. ``preview_order`` stores a server-side
-snapshot bound to (user, cart hash, address) with a TTL; ``place_order`` consumes it under a row
-lock. A forged, expired, reused, foreign or stale (cart changed) id can never create an order.
+agree to *this exact bucket*?" is not a prompt question. ``preview_order`` stores a server-side
+snapshot bound to (user, bucket hash, address) with a TTL; ``place_order`` consumes it under a row
+lock. A forged, expired, reused, foreign or stale (bucket changed) id can never create an order.
 """
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ async def preview_order(
     p = to_profile(user)
     cart = await cart_svc.load_cart(session, user_id)
     if not cart.lines or cart.restaurant is None:
-        raise ValidationFailed("Your cart is empty", code="CART_EMPTY")
+        raise ValidationFailed("Your bucket is empty", code="CART_EMPTY")
 
     r = cart.restaurant
     if not r.is_open:
@@ -92,7 +92,7 @@ async def preview_order(
     subtotal, fee, total = cart_svc.cart_totals(cart)
     if max_total is not None and total > max_total:
         raise GuardrailViolation(
-            f"Cart total ₹{total} exceeds the stated limit of ₹{max_total}",
+            f"Bucket total ₹{total} exceeds the stated limit of ₹{max_total}",
             code="BUDGET_EXCEEDED", details={"total": total, "max_total": max_total},
         )  # fmt: skip
     eta = cart_svc.cart_eta(p, cart)
@@ -101,7 +101,7 @@ async def preview_order(
     junk_ids = {d.strip().upper() for d in junk_dish_ids or []}
     if unknown := sorted(junk_ids - {x.dish_id for x in lines}):
         raise ValidationFailed(
-            f"junk_dish_ids not in the cart: {', '.join(unknown)}", code="JUNK_DISH_NOT_IN_CART"
+            f"junk_dish_ids not in the bucket: {', '.join(unknown)}", code="JUNK_DISH_NOT_IN_CART"
         )
     junk_lines = [x for x in lines if x.dish_id in junk_ids]
     junk_usage = await junk.usage(session, p, sum(x.quantity for x in junk_lines))
@@ -219,10 +219,10 @@ async def check_confirmation(
     conf = await load_confirmation(session, user_id, confirmation_id, group_id=None)
     cart = await cart_svc.load_cart(session, user_id)
     if not cart.lines or cart.restaurant is None:
-        raise GuardrailViolation("Cart is empty", code="CONFIRMATION_STALE")
+        raise GuardrailViolation("Bucket is empty", code="CONFIRMATION_STALE")
     if _cart_hash(cart.restaurant.id, cart_svc.cart_lines(cart), p) != conf.cart_hash:
         raise GuardrailViolation(
-            "The cart changed after the preview. Call preview_order again and re-confirm.",
+            "The bucket changed after the preview. Call preview_order again and re-confirm.",
             code="CONFIRMATION_STALE",
         )
     # Re-run live checks: the world may have changed since the preview.

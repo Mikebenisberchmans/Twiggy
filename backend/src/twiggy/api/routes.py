@@ -183,7 +183,7 @@ async def query_suggestions(uid: UserId, session_id: uuid.UUID) -> QuerySuggesti
     return await run_tx(lambda s: suggestions.for_chat(s, uid, session_id))
 
 
-# ------------------------------------------------------------------------------------ cart
+# ------------------------------------------------------------------------------------ bucket
 class CartAddIn(BaseModel):
     dish_id: str
     quantity: int = Field(default=1, ge=0, le=100)
@@ -191,12 +191,12 @@ class CartAddIn(BaseModel):
     replace_cart: bool = False
 
 
-@router.get("/cart", response_model=CartOut, tags=["cart"])
+@router.get("/cart", response_model=CartOut, tags=["bucket"])
 async def get_cart(uid: UserId) -> CartOut:
     return await run_tx(lambda s: cart_svc.view_cart(s, uid))
 
 
-@router.post("/cart/items", response_model=CartOut, tags=["cart"])
+@router.post("/cart/items", response_model=CartOut, tags=["bucket"])
 async def add_item(uid: UserId, body: CartAddIn) -> CartOut:
     return await run_tx(
         lambda s: cart_svc.add_to_cart(
@@ -205,7 +205,7 @@ async def add_item(uid: UserId, body: CartAddIn) -> CartOut:
     )
 
 
-@router.delete("/cart", response_model=CartOut, tags=["cart"])
+@router.delete("/cart", response_model=CartOut, tags=["bucket"])
 async def clear_cart(uid: UserId) -> CartOut:
     return await run_tx(lambda s: cart_svc.clear_cart(s, uid))
 

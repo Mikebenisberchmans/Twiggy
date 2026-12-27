@@ -24,14 +24,14 @@ _TEXT = {
         "Main Twiggy hoon, aapka AI dining aur food-ordering agent.",
     ),
     "declined": (
-        "Okay, I have not placed the order. Your items are still in the cart. "
-        "Tell me what to remove, or use the − button in the cart.",
-        "Theek hai, maine order place nahi kiya. Items abhi cart mein hain. "
-        "Bataiye kya hatana hai, ya cart mein − button dabaiye.",
+        "Okay, I have not placed the order. Your items are still in the bucket. "
+        "Tell me what to remove, or use the − button in the bucket.",
+        "Theek hai, maine order place nahi kiya. Items abhi bucket mein hain. "
+        "Bataiye kya hatana hai, ya bucket mein − button dabaiye.",
     ),
     "group_declined": (
-        "Okay, I have not placed the group order. The items are still in the group cart.",
-        "Theek hai, maine group order place nahi kiya. Items abhi group cart mein hain.",
+        "Okay, I have not placed the group order. The items are still in the group bucket.",
+        "Theek hai, maine group order place nahi kiya. Items abhi group bucket mein hain.",
     ),
     "pref_prompt": (
         "This loosens your saved settings: {changes}. Reply **yes** to confirm, or **no** to keep "
@@ -69,9 +69,9 @@ _TEXT = {
         "Ho gaya. Order {order_id} place ho gaya: ₹{total}, lagbhag {eta} minute mein aayega.",
     ),
     "not_placed": (
-        "I couldn't place the order. {why} Your cart is safe; ask me to check out again for a "
+        "I couldn't place the order. {why} Your bucket is safe; ask me to check out again for a "
         "fresh preview.",
-        "Order place nahi ho paya. {why} Aapka cart safe hai; naye preview ke liye dobara "
+        "Order place nahi ho paya. {why} Aapka bucket safe hai; naye preview ke liye dobara "
         "checkout boliye.",
     ),
     "done": ("Done: {what}.", "Ho gaya: {what}."),
@@ -83,19 +83,19 @@ _TEXT = {
         "Woh change save nahi hua. Profile se dobara try kijiye.",
     ),
     "steps": (
-        "I'm having trouble finishing that in one go. Here is where things stand — check your cart "
+        "I'm having trouble finishing that in one go. Here is where things stand — check your bucket "
         "on the right, and tell me what to change.",
-        "Yeh ek baar mein poora nahi ho pa raha. Cart check kijiye aur bataiye kya badalna hai.",
+        "Yeh ek baar mein poora nahi ho pa raha. Bucket check kijiye aur bataiye kya badalna hai.",
     ),
     "deadline": (
-        "This is taking longer than expected, so I stopped. Your cart is safe (see the panel on "
+        "This is taking longer than expected, so I stopped. Your bucket is safe (see the panel on "
         "the right). Please send your request again.",
-        "Ismein zyada time lag raha tha, isliye maine rok diya. Aapka cart safe hai. "
+        "Ismein zyada time lag raha tha, isliye maine rok diya. Aapka bucket safe hai. "
         "Request dobara bhejiye.",
     ),
     "llm_down": (
-        "Sorry, I couldn't reach my brain just now. Your cart is safe; please try again.",
-        "Sorry, abhi connect nahi ho paya. Aapka cart safe hai; dobara try kijiye.",
+        "Sorry, I couldn't reach my brain just now. Your bucket is safe; please try again.",
+        "Sorry, abhi connect nahi ho paya. Aapka bucket safe hai; dobara try kijiye.",
     ),
 }
 

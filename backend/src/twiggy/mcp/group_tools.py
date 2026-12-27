@@ -1,4 +1,4 @@
-"""group_order tools: the caller's groups, their shared carts, and admin checkout.
+"""group_order tools: the caller's groups, their shared buckets, and admin checkout.
 
 Group chat is deliberately not readable here: it is other people's free text, and must not reach
 a model that can place orders.
@@ -41,7 +41,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(tags={GROUP_ORDER}, annotations=READ, run_in_thread=False)
     @tool_errors
     async def view_group_cart(group_id: GroupId) -> GroupCartOut:
-        """A group's shared cart: members, who added each dish, total, budget and the user's
+        """A group's shared bucket: members, who added each dish, total, budget and the user's
         estimated contribution."""
         uid = current_uid()
         return await run_tx(lambda s: group_orders.view_cart(s, uid, group_id))
@@ -73,8 +73,8 @@ def register(mcp: FastMCP) -> None:
         is_junk: Annotated[bool, Field(description="True if this dish is junk food (fried snacks, fast food, sweets, desserts, sugary drinks); counted against the user's junk limits")] = False,
         member_id: Annotated[str | None, Field(description="Group admin only, to REMOVE another member's dish (mode='set', quantity=0)")] = None,
     ) -> GroupCartOut:  # fmt: skip
-        """Add, change or remove the user's own dish in a group cart. This is not their personal
-        cart."""
+        """Add, change or remove the user's own dish in a group bucket. This is not their personal
+        bucket."""
         uid = current_uid()
         return await run_tx(
             lambda s: group_orders.add_item(
@@ -88,7 +88,7 @@ def register(mcp: FastMCP) -> None:
         ctx: Context,
         group_id: GroupId,
         split_member_ids: Annotated[list[str], Field(description="member_id of everyone who splits the bill, as the admin chose. Ask if they did not say.")],
-        junk_dish_ids: Annotated[list[str], Field(description="dish_id of every junk-food dish in the group cart; [] if none")],
+        junk_dish_ids: Annotated[list[str], Field(description="dish_id of every junk-food dish in the group bucket; [] if none")],
     ) -> GroupPreviewOut:  # fmt: skip
         """Group admin only. Preview the group order with each person's contribution and get a
         single-use confirmation_id. Ask for approval once, as `approval` says, then call

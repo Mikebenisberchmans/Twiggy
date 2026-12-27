@@ -5,7 +5,7 @@ The two older views remain for API clients:
 
 * ``overall``  - what this user usually orders on weekdays / weekends, their favourites with
   cross-recommendations from them, and the best rated dishes, with cuisine habits breaking ties.
-* ``for_chat`` - Genie puts one dish in the cart; this replays the search behind that choice
+* ``for_chat`` - Genie puts one dish in the bucket; this replays the search behind that choice
   and returns every other match. No LLM is involved, so it costs nothing extra, cannot invent
   a dish, and applies the same diet/allergen rules as search.
 """

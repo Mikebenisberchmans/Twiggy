@@ -1,4 +1,4 @@
-"""food_query tools: finding food, the cart and orders."""
+"""food_query tools: finding food, the bucket and orders."""
 
 from __future__ import annotations
 
@@ -64,7 +64,7 @@ def register(mcp: FastMCP) -> None:
         max_price: Annotated[int | None, Field(ge=1)] = None,
         min_spice: Annotated[int | None, Field(ge=0, le=5)] = None,
         max_spice: Annotated[int | None, Field(ge=0, le=5)] = None,
-        include_unsafe: Annotated[bool, Field(description="Also list dishes that break the user's diet/allergens (marked suitable=false, cannot be added to cart)")] = False,
+        include_unsafe: Annotated[bool, Field(description="Also list dishes that break the user's diet/allergens (marked suitable=false, cannot be added to bucket)")] = False,
     ) -> MenuOut:  # fmt: skip
         """Full menu of one restaurant, filtered to what is safe for this user."""
         uid = current_uid()
@@ -84,10 +84,10 @@ def register(mcp: FastMCP) -> None:
         dish_id: Annotated[str, Field(description="e.g. D0001")],
         quantity: Annotated[int, Field(ge=0, le=20)] = 1,
         mode: Annotated[Literal["add", "set"], Field(description="'add' increases by quantity; 'set' sets the exact quantity; set with 0 removes the dish (use for swaps)")] = "add",
-        replace_cart: Annotated[bool, Field(description="Only true after the user agreed to drop their current cart from another restaurant")] = False,
+        replace_cart: Annotated[bool, Field(description="Only true after the user agreed to drop their current bucket from another restaurant")] = False,
     ) -> CartOut:  # fmt: skip
         """Add/set/remove a dish. Refused (typed error) if the dish breaks the user's diet or
-        allergens, the restaurant is closed or too far, or the cart holds another restaurant."""
+        allergens, the restaurant is closed or too far, or the bucket holds another restaurant."""
         uid = current_uid()
         return await run_tx(
             lambda s: cart_svc.add_to_cart(s, uid, dish_id, quantity, mode, replace_cart)
@@ -96,7 +96,7 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool(tags={FOOD_QUERY}, annotations=READ, run_in_thread=False)
     @tool_errors
     async def view_cart() -> CartOut:
-        """The user's current cart with totals, ETA and any warnings."""
+        """The user's current bucket with totals, ETA and any warnings."""
         uid = current_uid()
         return await run_tx(lambda s: cart_svc.view_cart(s, uid))
 
@@ -104,10 +104,10 @@ def register(mcp: FastMCP) -> None:
     @tool_errors
     async def preview_order(
         ctx: Context,
-        junk_dish_ids: Annotated[list[str], Field(description="dish_id of EVERY cart dish that is junk food (fried snacks, fast food, sweets, desserts, sugary drinks, and the like); [] if none. Counted against the user's junk limits and saved.")],
+        junk_dish_ids: Annotated[list[str], Field(description="dish_id of EVERY bucket dish that is junk food (fried snacks, fast food, sweets, desserts, sugary drinks, and the like); [] if none. Counted against the user's junk limits and saved.")],
         max_total: Annotated[int | None, Field(ge=1, description="Hard limit in rupees if the user stated one (e.g. 'under 300'); the preview fails if the total is higher")] = None,
     ) -> PreviewOut:  # fmt: skip
-        """Validate the cart and return an order preview plus a single-use, expiring
+        """Validate the bucket and return an order preview plus a single-use, expiring
         confirmation_id. Ask for approval exactly ONCE, as `approval` says: "popup" means call
         place_order straight away (it shows the user the order and warnings); "chat" means show
         the preview with every warning, wait for one explicit yes, then call place_order with
@@ -126,10 +126,10 @@ def register(mcp: FastMCP) -> None:
     @tool_errors
     async def place_order(
         ctx: Context,
-        confirmation_id: Annotated[str, Field(description="From preview_order for the CURRENT cart")],
+        confirmation_id: Annotated[str, Field(description="From preview_order for the CURRENT bucket")],
         acknowledge_warnings: Annotated[bool, Field(description="True when the user's one approval covered the preview warnings. Ignored when the popup is used.")] = False,
     ) -> OrderOut | mcp_types.InputRequiredResult:  # fmt: skip
-        """Place the order. Fails without a valid, unexpired, unused confirmation_id whose cart
+        """Place the order. Fails without a valid, unexpired, unused confirmation_id whose bucket
         has not changed since the preview. If preview_order said approval="chat", never call this
         before the user said yes; if it said "popup", this call asks them."""
         uid = current_uid()
